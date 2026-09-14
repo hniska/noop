@@ -65,7 +65,8 @@ struct LiquidTodayView: View {
     @State private var importedStepsDay: Int?      // Apple Health steps for the selected day (middle tier)
     @State private var importedActiveKcalDay: Double?  // #616: Apple Health active energy for the day (calorie fallback)
     @State private var hrValues: [Double] = []     // hrBuckets since midnight → 5-min means
-    @State private var workouts: [WorkoutRow] = [] // newest-first
+    @State private var workouts: [WorkoutRow] = [] // the selected day's activities, oldest first
+    @State private var lastNight: LastNightSummary?
     /// #today-hosted-cards: the shared SleepModel that backs every SleepModel-derived hosted sleep card
     /// (Stages vs typical today; more to follow). Built ONCE in `load()` from the SAME inputs the Sleep tab
     /// uses (`SleepModel.build`), and only when a sleep-origin card is actually hosted — so a Today with no
@@ -350,6 +351,7 @@ struct LiquidTodayView: View {
                         // order they arranged. Empty (renders nothing) until they add one in Customise.
                         // Today-only, matching Android's addedCards section gate + the classic TodayView.
                         case .addedCards: if selectedDayOffset == 0 { hostedCardsSection }
+                        case .lastNight: lastNightSection
                         }
                     }
                     // Opt-in "looks like a workout?" suggestion, dropped in the liquid Home rewrite. Its
@@ -1436,17 +1438,93 @@ struct LiquidTodayView: View {
         }
     }
 
+    // MARK: - Last night
+
+    /// Compact read-out of the night that ended on the selected day: time asleep, Rest, bed/wake and a
+    /// stage split. The whole card taps through to the Sleep tab for the detail.
+    private var lastNightSection: some View {
+        VStack(spacing: 8) {
+            sectionHead("LAST NIGHT", trailing: "Sleep")
+            NavigationLink(value: TabRoute.sleep) {
+                card {
+                    if let s = lastNight {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(sleepDurationText(s.asleepMin)).font(StrandFont.number(26))
+                                    .foregroundStyle(StrandPalette.textPrimary)
+                                Spacer()
+                                if let rest = s.restPct {
+                                    (Text("\(Int(rest.rounded()))%").font(StrandFont.number(15))
+                                        + Text(" REST").font(StrandFont.overlineScaled(9)))
+                                        .foregroundStyle(StrandPalette.restColor)
+                                }
+                            }
+                            if let bed = s.bedTs, let wake = s.wakeTs {
+                                Text("Bed \(clockText(bed)) · Wake \(clockText(wake))")
+                                    .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
+                            }
+                            sleepStageBar(s)
+                        }
+                    } else {
+                        Text("No sleep recorded")
+                            .font(StrandFont.subhead)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .buttonStyle(LiquidPressStyle())
+            .accessibilityHint("Opens sleep details")
+        }
+    }
+
+    /// Deep / REM / light as one thin proportional bar. Renders nothing when the night has no stage split.
+    @ViewBuilder
+    private func sleepStageBar(_ s: LastNightSummary) -> some View {
+        let parts: [(Double, Color)] = [
+            (s.deepMin ?? 0, StrandPalette.sleepDeep),
+            (s.remMin ?? 0, StrandPalette.sleepREM),
+            (s.lightMin ?? 0, StrandPalette.sleepLight),
+        ]
+        let total = parts.reduce(0) { $0 + $1.0 }
+        if total > 0 {
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    ForEach(parts.indices, id: \.self) { i in
+                        Rectangle().fill(parts[i].1)
+                            .frame(width: max(0, geo.size.width * parts[i].0 / total - 2))
+                    }
+                }
+            }
+            .frame(height: 8)
+            .clipShape(Capsule())
+            .accessibilityLabel("Deep \(Int(s.deepMin ?? 0)) min, REM \(Int(s.remMin ?? 0)) min, light \(Int(s.lightMin ?? 0)) min")
+        }
+    }
+
+    private func sleepDurationText(_ minutes: Double?) -> String {
+        guard let minutes else { return Self.noValueDash }
+        let m = Int(minutes.rounded())
+        return "\(m / 60)h \(m % 60)m"
+    }
+
+    private func clockText(_ ts: Int) -> String {
+        Date(timeIntervalSince1970: TimeInterval(ts)).formatted(date: .omitted, time: .shortened)
+    }
+
     // MARK: - Last workouts
 
     private var lastWorkoutsSection: some View {
         VStack(spacing: 8) {
-            sectionHead("LAST WORKOUTS", trailing: "\(workouts.count) total")
-            if let w = workouts.first {
-                NavigationLink(value: TabRoute.workouts) { workoutCard(w) }
-                    .buttonStyle(LiquidPressStyle())
+            sectionHead(selectedDayOffset == 0 ? "TODAY'S ACTIVITIES" : "ACTIVITIES", trailing: "\(workouts.count)")
+            if !workouts.isEmpty {
+                ForEach(Array(workouts.enumerated()), id: \.offset) { _, w in
+                    NavigationLink(value: TabRoute.workouts) { workoutCard(w) }
+                        .buttonStyle(LiquidPressStyle())
+                }
             } else {
                 card {
-                    Text("No workouts yet")
+                    Text(selectedDayOffset == 0 ? "No activities yet today" : "No activities")
                         .font(StrandFont.subhead)
                         .foregroundStyle(StrandPalette.textTertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1706,7 +1784,11 @@ struct LiquidTodayView: View {
         // HR estimate for the day, so the tile/card/detail agree (imported-first, mirrors steps).
         importedActiveKcalDay = (await appleA).filter { $0.day == selectedDayKey }.compactMap { $0.activeKcal }.max()
         hrValues = (await hrA).map { $0.bpm }
-        workouts = (await wkA).filter { $0.startTs >= from && $0.startTs < to }
+        // Today's activities: every session that started in the selected day's window, oldest first.
+        workouts = TodayActivities.forDay(await wkA, from: from, toExclusive: toExclusive)
+        // Last night: the main session that ended on the selected calendar day + the day's sleep figures.
+        lastNight = LastNightSummary.build(day: day, sessions: repo.sleeps, dayStart: calendarFrom,
+                                           restScore: restScore)
 
         let (chargeSource, effortSource, restSource) = await (chargeSourceA, effortSourceA, restSourceA)
         let sourceResolutions = [

@@ -2183,6 +2183,16 @@
     <string name="today_section_menstrual_cycle">Menstruationszyklus</string>
     <string name="today_section_journal">Tagebuch</string>
     <string name="today_section_added_cards">Hinzugefügte Karten</string>
+    <string name="today_section_last_night">Letzte Nacht</string>
+    <string name="today_last_night_overline">Schlaf</string>
+    <string name="today_last_night_none">Kein Schlaf erfasst</string>
+    <string name="today_last_night_bed_wake">Bett %1$s · Wach %2$s</string>
+    <string name="today_last_night_rest">Rest %1$s</string>
+    <string name="today_last_night_open">Schlaf öffnen</string>
+    <string name="today_activities_title">Heutige Aktivitäten</string>
+    <string name="today_activities_title_past">Aktivitäten</string>
+    <string name="today_activities_none_today">Heute noch keine Aktivitäten</string>
+    <string name="today_activities_none">Keine Aktivitäten</string>
     <string name="today_hr_window_today">Heute</string>
     <string name="today_hr_window_24h">24 Std.</string>
     <string name="today_hr_window_12h">12 Std.</string>

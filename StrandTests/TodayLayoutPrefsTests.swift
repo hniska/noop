@@ -11,25 +11,38 @@ final class TodayLayoutPrefsTests: XCTestCase {
         XCTAssertEqual(TodayLayoutPrefs.decodeOrder("   "), TodaySection.defaultOrder)
     }
 
+    /// Own-build Today: last night's sleep first, then today's activities, then the quick extras. The
+    /// Charge/Effort/Rest hero moves down (not hidden).
+    func testDefaultOrderLeadsWithLastNightThenActivities() {
+        XCTAssertEqual(TodaySection.defaultOrder, [
+            .lastNight, .workouts, .keyMetrics, .recoveryVitals, .heartRate, .hero, .synthesis, .liveSession,
+            .yourCards, .menstrualCycle, .journal, .addedCards,
+        ])
+    }
+
+    /// A device that saved the previous full layout gets `lastNight` inserted at the top, not the bottom.
+    func testPreviousFullSavedOrderGetsLastNightAtTheTop() {
+        let previous = "hero,liveSession,synthesis,keyMetrics,workouts,heartRate,recoveryVitals,yourCards,menstrualCycle,journal,addedCards"
+        XCTAssertEqual(TodayLayoutPrefs.decodeOrder(previous).first, .lastNight)
+    }
+
     func testEncodeDecodeRoundTripsAReorderedList() {
         let reordered: [TodaySection] = [
             .heartRate, .hero, .yourCards, .liveSession, .synthesis, .keyMetrics, .workouts, .recoveryVitals,
-            .journal, .menstrualCycle, .addedCards,
+            .journal, .menstrualCycle, .addedCards, .lastNight,
         ]
         let encoded = TodayLayoutPrefs.encode(reordered)
-        XCTAssertEqual(encoded, "heartRate,hero,yourCards,liveSession,synthesis,keyMetrics,workouts,recoveryVitals,journal,menstrualCycle,addedCards")
+        XCTAssertEqual(encoded, "heartRate,hero,yourCards,liveSession,synthesis,keyMetrics,workouts,recoveryVitals,journal,menstrualCycle,addedCards,lastNight")
         XCTAssertEqual(TodayLayoutPrefs.decodeOrder(encoded), reordered)
     }
 
-    /// The v1 upgrade path: an order saved by the FIRST cut (6 sections — no hero/liveSession, which were
-    /// pinned then) must surface the two new sections at the TOP (their default position), not teleport
-    /// them to the bottom of the user's saved order.
-    func testSavedOrderFromFirstCutInsertsHeroAndSessionAtTheirDefaultPosition() {
+    /// The v1 upgrade path: an order saved by the FIRST cut (6 sections) back-fills every missing section
+    /// before the first saved section that follows it in the default order.
+    func testSavedOrderFromFirstCutInsertsMissingSectionsAtTheirDefaultPosition() {
         let firstCut = "synthesis,keyMetrics,workouts,heartRate,recoveryVitals,yourCards"
         XCTAssertEqual(
             TodayLayoutPrefs.decodeOrder(firstCut),
-            // journal(8) follows everything saved → appended; addedCards(10) is last, appended after it.
-            [.hero, .liveSession, .synthesis, .keyMetrics, .workouts, .heartRate, .recoveryVitals, .yourCards, .menstrualCycle, .journal, .addedCards]
+            [.lastNight, .hero, .synthesis, .keyMetrics, .workouts, .heartRate, .recoveryVitals, .liveSession, .yourCards, .menstrualCycle, .journal, .addedCards]
         )
     }
 
@@ -37,7 +50,7 @@ final class TodayLayoutPrefsTests: XCTestCase {
         let partial = "heartRate,synthesis,keyMetrics,recoveryVitals"
         XCTAssertEqual(
             TodayLayoutPrefs.decodeOrder(partial),
-            [.hero, .liveSession, .workouts, .heartRate, .synthesis, .keyMetrics, .recoveryVitals, .yourCards, .menstrualCycle, .journal, .addedCards]
+            [.lastNight, .workouts, .heartRate, .hero, .synthesis, .keyMetrics, .recoveryVitals, .liveSession, .yourCards, .menstrualCycle, .journal, .addedCards]
         )
     }
 
@@ -45,7 +58,7 @@ final class TodayLayoutPrefsTests: XCTestCase {
         let messy = "yourCards,BOGUS,yourCards,heartRate, ,heartRate"
         XCTAssertEqual(
             TodayLayoutPrefs.decodeOrder(messy),
-            [.hero, .liveSession, .synthesis, .keyMetrics, .workouts, .recoveryVitals, .yourCards, .heartRate, .menstrualCycle, .journal, .addedCards]
+            [.lastNight, .workouts, .keyMetrics, .recoveryVitals, .hero, .synthesis, .liveSession, .yourCards, .heartRate, .menstrualCycle, .journal, .addedCards]
         )
     }
 
@@ -63,10 +76,10 @@ final class TodayLayoutPrefsTests: XCTestCase {
         let order = "heartRate,hero,yourCards,liveSession,synthesis,keyMetrics,workouts,recoveryVitals,journal"
         XCTAssertEqual(
             TodayLayoutPrefs.visibleOrder(orderRaw: order, hiddenRaw: "hero,workouts"),
-            [.heartRate, .yourCards, .liveSession, .synthesis, .keyMetrics, .recoveryVitals, .menstrualCycle, .journal, .addedCards]
+            [.lastNight, .heartRate, .yourCards, .liveSession, .synthesis, .keyMetrics, .recoveryVitals, .menstrualCycle, .journal, .addedCards]
         )
         XCTAssertEqual(TodayLayoutPrefs.decodeOrder(order), [
-            .heartRate, .hero, .yourCards, .liveSession, .synthesis, .keyMetrics, .workouts,
+            .lastNight, .heartRate, .hero, .yourCards, .liveSession, .synthesis, .keyMetrics, .workouts,
             .recoveryVitals, .menstrualCycle, .journal, .addedCards,
         ])
     }
@@ -93,7 +106,7 @@ final class TodayLayoutPrefsTests: XCTestCase {
         // Pin the exact wire strings — they must match the Android TodaySection byte-for-byte.
         XCTAssertEqual(
             raws,
-            ["hero", "liveSession", "synthesis", "keyMetrics", "workouts", "heartRate", "recoveryVitals", "yourCards", "menstrualCycle", "journal", "addedCards"]
+            ["hero", "liveSession", "synthesis", "keyMetrics", "workouts", "heartRate", "recoveryVitals", "yourCards", "menstrualCycle", "journal", "addedCards", "lastNight"]
         )
     }
 

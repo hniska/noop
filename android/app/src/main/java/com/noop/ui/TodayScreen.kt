@@ -389,6 +389,12 @@ fun TodayScreen(
     // memory (#739/#614) is preserved because nothing rewrites `selectedDayOffset` after launch. iOS parity
     // in TodayView (which retired the same block).
     val selectedDay = remember(selectedDayOffset, todayDate) { todayDate.minusDays(selectedDayOffset.toLong()) }
+    // The selected calendar day as unix seconds [start, nextStart): the window for "Today's activities" and
+    // for the "Last night" card (the night that ENDED on this day).
+    val selectedDayStartSec = remember(selectedDay) { selectedDay.atStartOfDay(ZoneId.systemDefault()).toEpochSecond() }
+    val selectedDayEndSec = remember(selectedDay) {
+        selectedDay.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
+    }
     // The key the day-scoped read-outs (Rest score, HR window, sleep band) key on. At offset 0 it
     // follows the resolver's `today?.day` so it tracks the row actually surfaced, including the non-UTC
     // pre-04:00 case (#304) where Today is the LOCAL-calendar-day row, not the logical-day one. Falls
@@ -1640,12 +1646,31 @@ fun TodayScreen(
                                 )
                             }
                         }
+                        // Own-build first page: compact read-out of the night that ended on the selected day.
+                        TodaySection.LAST_NIGHT -> Column(
+                            modifier = Modifier.fillMaxWidth().staggeredAppear(stagger),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TodayLastNightSection(
+                                viewModel = viewModel,
+                                days = days,
+                                day = displayMetric,
+                                restScore = restScoreForDay,
+                                dayStartSec = selectedDayStartSec,
+                                dayEndSec = selectedDayEndSec,
+                                onOpenSleep = onOpenSleep,
+                            )
+                        }
                         // #991: TodayWorkoutsSection emits header + card as two siblings; spaced Column.
                         TodaySection.WORKOUTS -> Column(
                             modifier = Modifier.fillMaxWidth().staggeredAppear(stagger),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            TodayWorkoutsSection(footer.recentWorkouts, onSelect = { selectedWorkoutRow = it })
+                            TodayWorkoutsSection(
+                                workouts = todayActivities(footer.recentWorkouts, selectedDayStartSec, selectedDayEndSec),
+                                isToday = selectedDayOffset == 0,
+                                onSelect = { selectedWorkoutRow = it },
+                            )
                         }
                         // HEART RATE, the live HR thread / trend card. #991: header + card in a Column.
                         TodaySection.HEART_RATE -> Column(
@@ -6609,16 +6634,23 @@ private fun WorkoutGlyph(icon: ImageVector, modifier: Modifier = Modifier) {
 // MARK: - Today footer sections
 
 @Composable
-private fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutRow) -> Unit) {
-    // Single column, newest first: the 2x2 grid truncated durations on narrow phones and read as
-    // unrelated stat tiles rather than a chronological feed. Full-width tiles have room for the
-    // kcal chip, so the #332 compactDelta workaround is no longer needed here.
-    val feed = lastWorkoutsFeed(workouts)
-    if (feed.isEmpty()) return
-
-    // "Latest Workouts", not "Last": "Last" read as "final". Mirrored on iOS (TodayView). Lives in
-    // strings.xml (values + values-de) so the header is localizable like the nav labels.
-    SectionHeader(stringResource(R.string.today_latest_workouts), overline = uiString(R.string.today_workouts_activity), trailing = uiString(R.string.today_workouts_14_days))
+private fun TodayWorkoutsSection(workouts: List<WorkoutRow>, isToday: Boolean, onSelect: (WorkoutRow) -> Unit) {
+    // Own-build first page: every activity of the selected day, oldest first (the caller passes
+    // `todayActivities`). Single full-width tiles so the list reads as the day's timeline.
+    val feed = workouts
+    SectionHeader(
+        stringResource(if (isToday) R.string.today_activities_title else R.string.today_activities_title_past),
+        overline = uiString(R.string.today_workouts_activity),
+        trailing = feed.size.toString(),
+    )
+    if (feed.isEmpty()) {
+        Text(
+            uiString(if (isToday) R.string.today_activities_none_today else R.string.today_activities_none),
+            style = NoopType.subhead,
+            color = Palette.textTertiary,
+        )
+        return
+    }
     // #1694: the feed was read-only, so the only way to a session's detail was More > Workouts. The
     // tap opens the SAME read-only WorkoutDetailSheet the Workouts list uses — nothing there can edit
     // or delete, so a tap from Today carries no risk that list does not already carry.
@@ -6644,6 +6676,87 @@ private fun TodayWorkoutsSection(workouts: List<WorkoutRow>, onSelect: (WorkoutR
             )
         }
     }
+}
+
+/** Compact "Last night" card: time asleep, Rest, bed/wake and a deep/REM/light split. Tap opens Sleep.
+ *  Twin of iOS `LiquidTodayView.lastNightSection`; the pick/shape logic is the shared `lastNightSummary`. */
+@Composable
+private fun TodayLastNightSection(
+    viewModel: AppViewModel,
+    days: List<DailyMetric>,
+    day: DailyMetric?,
+    restScore: Double?,
+    dayStartSec: Long,
+    dayEndSec: Long,
+    onOpenSleep: () -> Unit,
+) {
+    var sessions by remember { mutableStateOf<List<SleepSession>>(emptyList()) }
+    LaunchedEffect(days, dayStartSec, dayEndSec) {
+        // A wide lower bound catches an onset the evening before; the helper keeps only nights that END on the day.
+        sessions = runCatching {
+            viewModel.repo.sleepSessionsUnion(viewModel.activeStrapId, dayStartSec - 18 * 3600L, dayEndSec)
+        }.getOrDefault(emptyList())
+    }
+    val summary = lastNightSummary(day, sessions, dayStartSec, restScore)
+
+    SectionHeader(uiString(R.string.today_section_last_night), overline = uiString(R.string.today_last_night_overline))
+    NoopCard(
+        modifier = Modifier.clickable(onClickLabel = uiString(R.string.today_last_night_open), onClick = onOpenSleep),
+    ) {
+        if (summary == null) {
+            Text(uiString(R.string.today_last_night_none), style = NoopType.subhead, color = Palette.textTertiary)
+            return@NoopCard
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Text(
+                    summary.asleepMin?.let { lastNightDuration(it) } ?: NO_DATA,
+                    style = NoopType.title2,
+                    color = Palette.textPrimary,
+                )
+                Spacer(Modifier.weight(1f))
+                summary.restPct?.let {
+                    Text(
+                        uiString(R.string.today_last_night_rest, "${it.roundToInt()}%"),
+                        style = NoopType.subhead,
+                        color = Palette.restColor,
+                    )
+                }
+            }
+            if (summary.bedTs != null && summary.wakeTs != null) {
+                Text(
+                    uiString(
+                        R.string.today_last_night_bed_wake,
+                        workoutTimeFmt.format(Instant.ofEpochSecond(summary.bedTs).atZone(ZoneId.systemDefault())),
+                        workoutTimeFmt.format(Instant.ofEpochSecond(summary.wakeTs).atZone(ZoneId.systemDefault())),
+                    ),
+                    style = NoopType.footnote,
+                    color = Palette.textTertiary,
+                )
+            }
+            val parts = listOf(
+                (summary.deepMin ?: 0.0) to Palette.sleepDeep,
+                (summary.remMin ?: 0.0) to Palette.sleepREM,
+                (summary.lightMin ?: 0.0) to Palette.sleepLight,
+            ).filter { it.first > 0.0 }
+            if (parts.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    parts.forEach { (minutes, color) ->
+                        Box(modifier = Modifier.weight(minutes.toFloat()).fillMaxHeight().background(color))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "7h 32m" for a sleep duration in minutes. */
+private fun lastNightDuration(minutes: Double): String {
+    val m = minutes.roundToInt()
+    return "${m / 60}h ${m % 60}m"
 }
 
 @Composable

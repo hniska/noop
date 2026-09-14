@@ -3,6 +3,8 @@ package com.noop.ui
 import androidx.annotation.StringRes
 import com.noop.R
 import com.noop.data.AppleDaily
+import com.noop.data.DailyMetric
+import com.noop.data.SleepSession
 import com.noop.data.WorkoutRow
 
 /**
@@ -53,6 +55,44 @@ internal fun lastWorkoutsFeed(rows: List<WorkoutRow>): List<WorkoutRow> =
     WorkoutEditing.dedupCrossSource(rows)
         .sortedByDescending { it.startTs }
         .take(4)
+
+/** The compact sleep read-out for the night that ended on the selected day. Twin of Swift `LastNightSummary`. */
+internal data class LastNightSummary(
+    val asleepMin: Double?,
+    val bedTs: Long?,
+    val wakeTs: Long?,
+    val restPct: Double?,
+    val deepMin: Double?,
+    val remMin: Double?,
+    val lightMin: Double?,
+)
+
+/** Pick the longest session that ENDS inside `[dayStart, dayStart + 24 h)` (the main night, not a nap) and
+ *  combine it with the day's stored sleep figures. Asleep time prefers the daily row and falls back to the
+ *  session span. Null when there is neither a daily sleep total nor a session. */
+internal fun lastNightSummary(
+    day: DailyMetric?,
+    sessions: List<SleepSession>,
+    dayStart: Long,
+    restScore: Double?,
+): LastNightSummary? {
+    val dayEnd = dayStart + 86_400
+    val night = sessions
+        .filter { it.endTs >= dayStart && it.endTs < dayEnd }
+        .maxByOrNull { it.endTs - it.effectiveStartTs }
+    val asleep = day?.totalSleepMin ?: night?.let { (it.endTs - it.effectiveStartTs) / 60.0 } ?: return null
+    return LastNightSummary(
+        asleepMin = asleep, bedTs = night?.effectiveStartTs, wakeTs = night?.endTs, restPct = restScore,
+        deepMin = day?.deepMin, remMin = day?.remMin, lightMin = day?.lightMin,
+    )
+}
+
+/** Every activity that STARTS inside `[from, toExclusive)`, cross-source duplicates collapsed, oldest first
+ *  so the list reads as the day's timeline. Twin of Swift `TodayActivities.forDay`. */
+internal fun todayActivities(rows: List<WorkoutRow>, from: Long, toExclusive: Long): List<WorkoutRow> =
+    WorkoutEditing.dedupCrossSource(rows)
+        .filter { it.startTs >= from && it.startTs < toExclusive }
+        .sortedBy { it.startTs }
 
 /** S5: the Key-Metric overflow cap, mirroring TodayView.metricsCollapsedCap (two columns, three rows). */
 internal const val METRICS_COLLAPSED_CAP = 6

@@ -18,34 +18,56 @@ class TodayLayoutPrefsTest {
         assertEquals(TodaySection.defaultOrder, TodayLayoutPrefs.decodeOrder("   "))
     }
 
+    /** Own-build Today: last night's sleep first, then today's activities, then the quick extras. The
+     *  Charge/Effort/Rest hero moves down (not hidden). Twin of the Swift test. */
+    @Test
+    fun defaultOrder_leadsWithLastNightThenActivities() {
+        assertEquals(
+            listOf(
+                TodaySection.LAST_NIGHT, TodaySection.WORKOUTS, TodaySection.KEY_METRICS,
+                TodaySection.RECOVERY_VITALS, TodaySection.HEART_RATE, TodaySection.HERO,
+                TodaySection.SYNTHESIS, TodaySection.LIVE_SESSION, TodaySection.YOUR_CARDS,
+                TodaySection.MENSTRUAL_CYCLE, TodaySection.JOURNAL, TodaySection.ADDED_CARDS,
+            ),
+            TodaySection.defaultOrder,
+        )
+    }
+
+    /** A device that saved the previous full layout gets LAST_NIGHT inserted at the top, not the bottom. */
+    @Test
+    fun decode_previousFullSavedOrder_getsLastNightAtTheTop() {
+        val previous = "hero,liveSession,synthesis,keyMetrics,workouts,heartRate,recoveryVitals,yourCards,menstrualCycle,journal,addedCards"
+        assertEquals(TodaySection.LAST_NIGHT, TodayLayoutPrefs.decodeOrder(previous).first())
+    }
+
     @Test
     fun encodeDecode_roundTripsAReorderedList() {
         val reordered = listOf(
             TodaySection.HEART_RATE, TodaySection.HERO, TodaySection.YOUR_CARDS,
             TodaySection.LIVE_SESSION, TodaySection.SYNTHESIS, TodaySection.KEY_METRICS,
             TodaySection.WORKOUTS, TodaySection.RECOVERY_VITALS, TodaySection.JOURNAL,
-            TodaySection.MENSTRUAL_CYCLE, TodaySection.ADDED_CARDS,
+            TodaySection.MENSTRUAL_CYCLE, TodaySection.ADDED_CARDS, TodaySection.LAST_NIGHT,
         )
         val encoded = TodayLayoutPrefs.encode(reordered)
         assertEquals(
-            "heartRate,hero,yourCards,liveSession,synthesis,keyMetrics,workouts,recoveryVitals,journal,menstrualCycle,addedCards",
+            "heartRate,hero,yourCards,liveSession,synthesis,keyMetrics,workouts,recoveryVitals,journal,menstrualCycle,addedCards,lastNight",
             encoded,
         )
         assertEquals(reordered, TodayLayoutPrefs.decodeOrder(encoded))
     }
 
-    /** The v1 upgrade path: an order saved by the FIRST cut (6 sections — no hero/liveSession, which were
-     *  pinned then) must surface the two new sections at the TOP (their default position), not teleport
-     *  them to the bottom of the user's saved order. */
+    /** The v1 upgrade path: an order saved by the FIRST cut (6 sections) back-fills every missing section
+     *  before the first saved section that follows it in the default order. */
     @Test
-    fun decode_savedOrderFromFirstCut_insertsHeroAndSessionAtTheirDefaultPosition() {
+    fun decode_savedOrderFromFirstCut_insertsMissingSectionsAtTheirDefaultPosition() {
         val firstCut = "synthesis,keyMetrics,workouts,heartRate,recoveryVitals,yourCards"
         assertEquals(
             listOf(
-                TodaySection.HERO, TodaySection.LIVE_SESSION,
+                TodaySection.LAST_NIGHT, TodaySection.HERO,
                 TodaySection.SYNTHESIS, TodaySection.KEY_METRICS, TodaySection.WORKOUTS,
-                TodaySection.HEART_RATE, TodaySection.RECOVERY_VITALS, TodaySection.YOUR_CARDS,
-                TodaySection.MENSTRUAL_CYCLE, TodaySection.JOURNAL, TodaySection.ADDED_CARDS,
+                TodaySection.HEART_RATE, TodaySection.RECOVERY_VITALS, TodaySection.LIVE_SESSION,
+                TodaySection.YOUR_CARDS, TodaySection.MENSTRUAL_CYCLE, TodaySection.JOURNAL,
+                TodaySection.ADDED_CARDS,
             ),
             TodayLayoutPrefs.decodeOrder(firstCut),
         )
@@ -60,13 +82,10 @@ class TodayLayoutPrefsTest {
         assertEquals(TodaySection.entries.size, decoded.size)
         assertEquals(
             listOf(
-                // hero(0), liveSession(1), workouts(4) all precede heartRate(5) in default order, so all
-                // insert before the saved heartRate, in default order among themselves:
-                TodaySection.HERO, TodaySection.LIVE_SESSION, TodaySection.WORKOUTS,
-                TodaySection.HEART_RATE, TodaySection.SYNTHESIS, TodaySection.KEY_METRICS,
-                TodaySection.RECOVERY_VITALS,
-                TodaySection.YOUR_CARDS, TodaySection.MENSTRUAL_CYCLE, TodaySection.JOURNAL,
-                TodaySection.ADDED_CARDS,
+                TodaySection.LAST_NIGHT, TodaySection.WORKOUTS, TodaySection.HEART_RATE, TodaySection.HERO,
+                TodaySection.SYNTHESIS, TodaySection.KEY_METRICS, TodaySection.RECOVERY_VITALS,
+                TodaySection.LIVE_SESSION, TodaySection.YOUR_CARDS, TodaySection.MENSTRUAL_CYCLE,
+                TodaySection.JOURNAL, TodaySection.ADDED_CARDS,
             ),
             decoded,
         )
@@ -79,11 +98,9 @@ class TodayLayoutPrefsTest {
         assertEquals(TodaySection.entries.size, decoded.size)
         assertEquals(
             listOf(
-                // Every missing section's default index precedes yourCards(7), so each inserts before it,
-                // accumulating in default order; the saved yourCards→heartRate order is preserved at the end.
-                TodaySection.HERO, TodaySection.LIVE_SESSION, TodaySection.SYNTHESIS,
-                TodaySection.KEY_METRICS, TodaySection.WORKOUTS, TodaySection.RECOVERY_VITALS,
-                TodaySection.YOUR_CARDS, TodaySection.HEART_RATE,
+                TodaySection.LAST_NIGHT, TodaySection.WORKOUTS, TodaySection.KEY_METRICS,
+                TodaySection.RECOVERY_VITALS, TodaySection.HERO, TodaySection.SYNTHESIS,
+                TodaySection.LIVE_SESSION, TodaySection.YOUR_CARDS, TodaySection.HEART_RATE,
                 TodaySection.MENSTRUAL_CYCLE, TodaySection.JOURNAL, TodaySection.ADDED_CARDS,
             ),
             decoded,
@@ -107,6 +124,7 @@ class TodayLayoutPrefsTest {
         val order = "heartRate,hero,yourCards,liveSession,synthesis,keyMetrics,workouts,recoveryVitals,journal"
         assertEquals(
             listOf(
+                TodaySection.LAST_NIGHT,
                 TodaySection.HEART_RATE, TodaySection.YOUR_CARDS, TodaySection.LIVE_SESSION,
                 TodaySection.SYNTHESIS, TodaySection.KEY_METRICS, TodaySection.RECOVERY_VITALS,
                 TodaySection.MENSTRUAL_CYCLE, TodaySection.JOURNAL, TodaySection.ADDED_CARDS,
@@ -142,7 +160,7 @@ class TodayLayoutPrefsTest {
             listOf(
                 "hero", "liveSession", "synthesis", "keyMetrics",
                 "workouts", "heartRate", "recoveryVitals", "yourCards", "menstrualCycle", "journal",
-                "addedCards",
+                "addedCards", "lastNight",
             ),
             raws,
         )

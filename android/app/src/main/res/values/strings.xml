@@ -2288,6 +2288,16 @@
     <string name="today_section_menstrual_cycle">Menstrual Cycle</string>
     <string name="today_section_journal">Journal</string>
     <string name="today_section_added_cards">Added Cards</string>
+    <string name="today_section_last_night">Last night</string>
+    <string name="today_last_night_overline">Sleep</string>
+    <string name="today_last_night_none">No sleep recorded</string>
+    <string name="today_last_night_bed_wake">Bed %1$s · Wake %2$s</string>
+    <string name="today_last_night_rest">Rest %1$s</string>
+    <string name="today_last_night_open">Open sleep</string>
+    <string name="today_activities_title">Today\'s activities</string>
+    <string name="today_activities_title_past">Activities</string>
+    <string name="today_activities_none_today">No activities yet today</string>
+    <string name="today_activities_none">No activities</string>
     <string name="today_hr_window_today">Today</string>
     <string name="today_hr_window_24h">24h</string>
     <string name="today_hr_window_12h">12h</string>

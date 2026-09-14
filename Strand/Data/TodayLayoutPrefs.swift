@@ -37,6 +37,9 @@ enum TodaySection: String, CaseIterable, Identifiable {
     /// selection in order; empty (and effectively invisible) until the user adds a card in Customise.
     /// Appended LAST so `decodeOrder`'s back-fill lands it predictably for existing saved orders.
     case addedCards
+    /// Compact "Last night" sleep summary (own-build first page). Appended last so the persisted raw
+    /// order of the older cases is unchanged; `defaultOrder` puts it at the top.
+    case lastNight
 
     var id: String { rawValue }
 
@@ -54,14 +57,15 @@ enum TodaySection: String, CaseIterable, Identifiable {
         case .menstrualCycle: return String(localized: "Menstrual Cycle")
         case .journal:        return String(localized: "Journal")
         case .addedCards:     return String(localized: "Added Cards")
+        case .lastNight:      return String(localized: "Last night")
         }
     }
 
-    /// The original, hard-coded section order — the default when the layout isn't customised. The journal
-    /// widget (#656) is last by default, where it was first added, above the data-sources card.
+    /// The default when the layout isn't customised: last night's sleep first, then today's activities,
+    /// then the quick extras. The Charge/Effort/Rest hero follows them. Byte-identical to Android.
     static let defaultOrder: [TodaySection] = [
-        .hero, .liveSession, .synthesis, .keyMetrics, .workouts, .heartRate, .recoveryVitals, .yourCards,
-        .menstrualCycle, .journal, .addedCards,
+        .lastNight, .workouts, .keyMetrics, .recoveryVitals, .heartRate, .hero, .synthesis, .liveSession,
+        .yourCards, .menstrualCycle, .journal, .addedCards,
     ]
 }
 

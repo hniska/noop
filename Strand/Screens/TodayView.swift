@@ -1965,6 +1965,10 @@ struct TodayView: View {
             if selectedDayOffset == 0 { JournalReminderCard() }
         case .addedCards:
             hostedCardsSection
+        // The compact sleep summary is a liquid-Today card; classic Today already leads with its own
+        // sleep read-outs, so the section renders nothing here.
+        case .lastNight:
+            EmptyView()
         }
     }
 

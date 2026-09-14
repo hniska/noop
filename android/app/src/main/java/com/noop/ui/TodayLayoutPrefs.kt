@@ -37,16 +37,20 @@ enum class TodaySection(val raw: String, @StringRes val titleRes: Int) {
     /** Cards hosted from the Trends / Sleep tabs (#today-hosted-cards). Renders the [HostedCardPrefs]
      *  selection in order; empty (and effectively invisible) until the user adds a card in Customise.
      *  Appended LAST so [decodeOrder]'s back-fill lands it predictably for existing saved orders. */
-    ADDED_CARDS("addedCards", R.string.today_section_added_cards);
+    ADDED_CARDS("addedCards", R.string.today_section_added_cards),
+
+    /** Compact "Last night" sleep summary (own-build first page). Appended last so the persisted raw order
+     *  of the older entries is unchanged; [defaultOrder] puts it at the top. */
+    LAST_NIGHT("lastNight", R.string.today_section_last_night);
 
     companion object {
         fun fromRaw(raw: String?): TodaySection? = entries.firstOrNull { it.raw == raw }
 
-        /** The original, hard-coded section order — the default when the layout isn't customised. The
-         *  journal widget (#656) is last by default, where it was first added, above the data-sources card. */
+        /** The default when the layout isn't customised: last night's sleep first, then today's activities,
+         *  then the quick extras. The Charge/Effort/Rest hero follows them. Byte-identical to macOS/iOS. */
         val defaultOrder: List<TodaySection> = listOf(
-            HERO, LIVE_SESSION, SYNTHESIS, KEY_METRICS, WORKOUTS, HEART_RATE, RECOVERY_VITALS, YOUR_CARDS,
-            MENSTRUAL_CYCLE, JOURNAL, ADDED_CARDS,
+            LAST_NIGHT, WORKOUTS, KEY_METRICS, RECOVERY_VITALS, HEART_RATE, HERO, SYNTHESIS, LIVE_SESSION,
+            YOUR_CARDS, MENSTRUAL_CYCLE, JOURNAL, ADDED_CARDS,
         )
     }
 }
