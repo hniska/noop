@@ -165,4 +165,18 @@ class TodayLayoutPrefsTest {
             raws,
         )
     }
+
+    /** The "looks like a workout?" suggestion follows Today's activities (between activities and Key Metrics
+     *  on the default order), and falls back to the end when activities is hidden. Twin of the Swift test. */
+    @Test
+    fun autoWorkoutSuggestion_followsActivitiesOrFallsBackToTheEnd() {
+        assertEquals(TodaySection.WORKOUTS, TodayLayoutPrefs.autoWorkoutSuggestionAnchor(TodaySection.defaultOrder))
+        assertEquals(
+            TodaySection.WORKOUTS,
+            TodayLayoutPrefs.autoWorkoutSuggestionAnchor(listOf(TodaySection.HEART_RATE, TodaySection.WORKOUTS)),
+        )
+        val hidden = TodayLayoutPrefs.visibleOrder(orderRaw = "", hiddenRaw = "workouts")
+        assertEquals(null, TodayLayoutPrefs.autoWorkoutSuggestionAnchor(hidden))
+        assertEquals(null, TodayLayoutPrefs.autoWorkoutSuggestionAnchor(emptyList()))
+    }
 }

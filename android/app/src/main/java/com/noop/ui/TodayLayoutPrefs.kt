@@ -132,4 +132,13 @@ object TodayLayoutPrefs {
         val hidden = decodeHidden(hiddenRaw).toSet()
         return decodeOrder(orderRaw).filterNot { it in hidden }
     }
+
+    /**
+     * The section after which the opt-in "looks like a workout?" suggestion renders: Today's activities, so
+     * the suggestion sits next to the list it would add to (on the default order, between activities and Key
+     * Metrics). null when activities is hidden: the suggestion then falls back to the end of the section
+     * list. Twin of the Swift `autoWorkoutSuggestionAnchor`.
+     */
+    fun autoWorkoutSuggestionAnchor(visible: List<TodaySection>): TodaySection? =
+        if (TodaySection.WORKOUTS in visible) TodaySection.WORKOUTS else null
 }

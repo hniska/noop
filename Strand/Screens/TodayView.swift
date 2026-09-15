@@ -1471,9 +1471,11 @@ struct TodayView: View {
                 ForEach(sectionOrder) { section in
                     todaySection(section)
                 }
-                // Opt-in "looks like a workout?" suggestion (default OFF). Renders only when the
-                // Settings toggle is on AND the detector finds a recent unsaved, un-dismissed window.
-                AutoWorkoutCard()
+                // The "looks like a workout?" suggestion normally follows the workouts section; when that
+                // section is hidden it falls back here.
+                if TodayLayoutPrefs.autoWorkoutSuggestionAnchor(sectionOrder) == nil {
+                    AutoWorkoutCard()
+                }
                 sourcesSection
             }
             #if os(iOS)
@@ -1953,6 +1955,11 @@ struct TodayView: View {
             metricsSection
         case .workouts:
             workoutsSection
+            // Opt-in "looks like a workout?" suggestion (default OFF), next to the activities it would add to.
+            // Renders only when the Settings toggle is on AND the detector finds a recent unsaved window.
+            if TodayLayoutPrefs.autoWorkoutSuggestionAnchor(sectionOrder) == .workouts {
+                AutoWorkoutCard()
+            }
         case .heartRate:
             heartRateTrendSection
         case .recoveryVitals:

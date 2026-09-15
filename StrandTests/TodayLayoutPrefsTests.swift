@@ -131,4 +131,14 @@ final class TodayLayoutPrefsTests: XCTestCase {
         draft.hide(.hrv)
         XCTAssertEqual(draft.visible, [.hrv])
     }
+
+    /// The "looks like a workout?" suggestion follows Today's activities (between activities and Key Metrics
+    /// on the default order), and falls back to the end when activities is hidden. Twin of the Kotlin test.
+    func testAutoWorkoutSuggestionFollowsActivitiesOrFallsBackToTheEnd() {
+        XCTAssertEqual(TodayLayoutPrefs.autoWorkoutSuggestionAnchor(TodaySection.defaultOrder), .workouts)
+        XCTAssertEqual(TodayLayoutPrefs.autoWorkoutSuggestionAnchor([.heartRate, .workouts]), .workouts)
+        let hidden = TodayLayoutPrefs.visibleOrder(orderRaw: "", hiddenRaw: "workouts")
+        XCTAssertNil(TodayLayoutPrefs.autoWorkoutSuggestionAnchor(hidden))
+        XCTAssertNil(TodayLayoutPrefs.autoWorkoutSuggestionAnchor([]))
+    }
 }

@@ -1662,15 +1662,23 @@ fun TodayScreen(
                             )
                         }
                         // #991: TodayWorkoutsSection emits header + card as two siblings; spaced Column.
+                        // The opt-in "looks like a workout?" suggestion renders inside this section, next to
+                        // the activities it would add to. It emits nothing when auto-detect is off or there is
+                        // nothing to suggest, so no empty row gap appears.
                         TodaySection.WORKOUTS -> Column(
                             modifier = Modifier.fillMaxWidth().staggeredAppear(stagger),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            TodayWorkoutsSection(
-                                workouts = todayActivities(footer.recentWorkouts, selectedDayStartSec, selectedDayEndSec),
-                                isToday = selectedDayOffset == 0,
-                                onSelect = { selectedWorkoutRow = it },
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TodayWorkoutsSection(
+                                    workouts = todayActivities(footer.recentWorkouts, selectedDayStartSec, selectedDayEndSec),
+                                    isToday = selectedDayOffset == 0,
+                                    onSelect = { selectedWorkoutRow = it },
+                                )
+                            }
+                            if (selectedDayOffset == 0) {
+                                AutoWorkoutNudgeCard(viewModel = viewModel, days = days)
+                            }
                         }
                         // HEART RATE, the live HR thread / trend card. #991: header + card in a Column.
                         TodaySection.HEART_RATE -> Column(
@@ -1752,7 +1760,10 @@ fun TodayScreen(
         // Auto-detect workouts (MVP, opt-in, default OFF), a NON-DESTRUCTIVE "looks like a workout?"
         // card that suggests logging a detected sustained-elevated-HR bout. Renders nothing when the
         // toggle is off or there's nothing to suggest. Save → a manual "Workout" row; × → dismissed forever.
-        if (selectedDayOffset == 0) {
+        // It normally renders inside the WORKOUTS section; this is the fallback when that section is hidden.
+        if (selectedDayOffset == 0 &&
+            TodayLayoutPrefs.autoWorkoutSuggestionAnchor(sectionOrder.filterNot { it in hiddenSections }) == null
+        ) {
             item { AutoWorkoutNudgeCard(viewModel = viewModel, days = days) }
         }
         // Strap battery only while the link is up AND a real reading exists, a stale % from a

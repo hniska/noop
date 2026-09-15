@@ -336,7 +336,14 @@ struct LiquidTodayView: View {
                         case .liveSession: if liveSessionsBeta { liveSessionStartRow }
                         case .synthesis: synthesisSection
                         case .keyMetrics: keyMetricsSection
-                        case .workouts: lastWorkoutsSection
+                        case .workouts:
+                            lastWorkoutsSection
+                            // Opt-in "looks like a workout?" suggestion, next to the activities it would add to.
+                            // Self-gates on the toggle AND on the detector finding an unsaved, un-dismissed
+                            // window, so it renders nothing by default. Same slot classic TodayView and Android use.
+                            if TodayLayoutPrefs.autoWorkoutSuggestionAnchor(sectionOrder) == .workouts {
+                                AutoWorkoutCard()
+                            }
                         case .heartRate: heartRateSection
                         case .recoveryVitals: recoveryVitalsSection
                         case .yourCards: yourCardsSection
@@ -354,14 +361,12 @@ struct LiquidTodayView: View {
                         case .lastNight: lastNightSection
                         }
                     }
-                    // Opt-in "looks like a workout?" suggestion, dropped in the liquid Home rewrite. Its
-                    // Settings toggle (PuffinExperiment.autoDetectWorkoutsKey) had no visible effect on the
-                    // DEFAULT screen: the card's only mount was classic TodayView, so a user could switch
-                    // auto-detect on and never be shown a single suggestion. Same position classic uses
-                    // (after the cards block, before Data Sources) and the same leaf Android renders.
-                    // Self-gates on the toggle AND on the detector finding an unsaved, un-dismissed window,
-                    // so it renders nothing by default.
-                    AutoWorkoutCard()
+                    // The "looks like a workout?" suggestion normally follows Today's activities (the .workouts
+                    // arm above). When that section is hidden it falls back here, so switching auto-detect on
+                    // always has a visible surface.
+                    if TodayLayoutPrefs.autoWorkoutSuggestionAnchor(sectionOrder) == nil {
+                        AutoWorkoutCard()
+                    }
                     dataSourcesSection
                     Color.clear.frame(height: 90) // floating tab-bar clearance
                 }

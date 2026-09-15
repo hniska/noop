@@ -139,4 +139,12 @@ enum TodayLayoutPrefs {
         let hidden = Set(decodeHidden(hiddenRaw))
         return decodeOrder(orderRaw).filter { !hidden.contains($0) }
     }
+
+    /// The section after which the opt-in "looks like a workout?" suggestion renders: Today's activities, so
+    /// the suggestion sits next to the list it would add to (on the default order, between activities and Key
+    /// Metrics). nil when activities is hidden: the suggestion then falls back to the end of the section list.
+    /// Twin of the Kotlin `autoWorkoutSuggestionAnchor`.
+    static func autoWorkoutSuggestionAnchor(_ visible: [TodaySection]) -> TodaySection? {
+        visible.contains(.workouts) ? .workouts : nil
+    }
 }
