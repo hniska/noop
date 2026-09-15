@@ -53,10 +53,18 @@ enum KeyMetric: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The original, hard-coded grid order — the default when the user hasn't customised the layout.
-    static let defaultOrder: [KeyMetric] = [
+    /// The original, hard-coded grid order. The layout editor lists these tiles, so a tile left out of
+    /// `defaultOrder` can still be turned on. Byte-identical to the Kotlin `canonicalOrder`.
+    static let canonicalOrder: [KeyMetric] = [
         .charge, .effort, .rest, .hrv, .restingHr,
         .bloodOxygen, .respiratory, .steps, .weight, .calories,
+    ]
+
+    /// The tiles shown when the user hasn't customised the layout (and after Reset). Charge, Effort and Rest
+    /// already show in the hero, and Blood Oxygen is left out; all four stay in the editor. Byte-identical
+    /// to the Kotlin `defaultOrder`.
+    static let defaultOrder: [KeyMetric] = [
+        .hrv, .restingHr, .respiratory, .steps, .weight, .calories,
     ]
 }
 

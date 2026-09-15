@@ -41,10 +41,18 @@ enum class KeyMetric(val raw: String, @StringRes val titleRes: Int) {
     companion object {
         fun fromRaw(raw: String?): KeyMetric? = entries.firstOrNull { it.raw == raw }
 
-        /** The original, hard-coded grid order — the default when the layout isn't customised. */
-        val defaultOrder: List<KeyMetric> = listOf(
+        /** The original, hard-coded grid order. The layout editor lists these tiles, so a tile left out of
+         *  [defaultOrder] can still be turned on. Byte-identical to the Swift `canonicalOrder`. */
+        val canonicalOrder: List<KeyMetric> = listOf(
             CHARGE, EFFORT, REST, HRV, RESTING_HR,
             BLOOD_OXYGEN, RESPIRATORY, STEPS, WEIGHT, CALORIES,
+        )
+
+        /** The tiles shown when the layout isn't customised (and after Reset). Charge, Effort and Rest
+         *  already show in the hero, and Blood Oxygen is left out; all four stay in the editor.
+         *  Byte-identical to the Swift `defaultOrder`. */
+        val defaultOrder: List<KeyMetric> = listOf(
+            HRV, RESTING_HR, RESPIRATORY, STEPS, WEIGHT, CALORIES,
         )
     }
 }

@@ -7502,7 +7502,7 @@ private fun KeyMetricsEditorDialog(
     val shown = remember { mutableStateListOf<KeyMetric>().apply { addAll(initial) } }
     val hidden = remember {
         mutableStateListOf<KeyMetric>().apply {
-            addAll(KeyMetric.defaultOrder.filter { it !in initial })
+            addAll(KeyMetric.canonicalOrder.filter { it !in initial })
         }
     }
 
@@ -7579,6 +7579,8 @@ private fun KeyMetricsEditorDialog(
                             shown.clear()
                             shown.addAll(KeyMetric.defaultOrder)
                             hidden.clear()
+                            // The tiles left out of the default stay listed, so they can be turned on again.
+                            hidden.addAll(KeyMetric.canonicalOrder.filter { it !in KeyMetric.defaultOrder })
                             detailed = false
                             windowDays = 14
                         },

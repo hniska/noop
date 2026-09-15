@@ -57,4 +57,19 @@ final class KeyMetricPrefsDecodeTests: XCTestCase {
         XCTAssertFalse(KeyMetric.defaultOrder.contains(.skinTemp))
         XCTAssertFalse(KeyMetricPrefs.decodeEnabled("").contains(.skinTemp))
     }
+
+    /// Own-build Today: Charge, Effort and Rest already show in the hero, and Blood Oxygen is not wanted, so
+    /// a fresh (or reset) layout leaves those four tiles out. Twin of the Kotlin `KeyMetricDefaultOrderTest`.
+    func testDefaultOrderLeavesOutHeroScoresAndBloodOxygen() {
+        XCTAssertEqual(KeyMetric.defaultOrder, [.hrv, .restingHr, .respiratory, .steps, .weight, .calories])
+        XCTAssertEqual(KeyMetricPrefs.decodeEnabled(""), KeyMetric.defaultOrder)
+    }
+
+    /// The tiles left out of the default must stay in the editor, so a user can turn them on again.
+    func testEditorStillOffersEveryTileLeftOutOfTheDefault() {
+        XCTAssertEqual(KeyMetric.canonicalOrder, [
+            .charge, .effort, .rest, .hrv, .restingHr, .bloodOxygen, .respiratory, .steps, .weight, .calories,
+        ])
+        XCTAssertTrue(KeyMetric.defaultOrder.allSatisfy(KeyMetric.canonicalOrder.contains))
+    }
 }
