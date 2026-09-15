@@ -30,6 +30,12 @@ import MapKit
 struct WorkoutDetailView: View {
     let row: WorkoutRow
 
+    /// Opens the edit form for this session (#workout-edit-times). nil = the detail stays read-only, for a
+    /// caller with nowhere to host the sheet. Only detected/manual rows ever show the button: imported
+    /// history keeps the ••• menu's "Duplicate as manual" path and is never rewritten. Delete and Dismiss
+    /// stay out of here deliberately, so opening this from Today carries no destructive action (#1694).
+    var onEdit: ((WorkoutRow) -> Void)?
+
     @EnvironmentObject private var repo: Repository
     @StateObject private var profile = ProfileStore()
     @Environment(\.dismiss) private var dismiss
@@ -98,8 +104,25 @@ struct WorkoutDetailView: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Done") { dismiss() }
             }
+            // Edit this session's start, stop and details — the same form the ••• menu opens.
+            if let onEdit, isEditable {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Edit") { onEdit(row) }
+                        .accessibilityLabel("Edit workout")
+                }
+            }
         }
         .task { await load() }
+    }
+
+    /// Whether this row may be edited in place: detected and manual sessions only, the same rule the
+    /// Workouts list's ••• menu applies. Imported WHOOP / Apple / lifting / activity-file history is
+    /// read-only — NOOP never rewrites what it imported.
+    private var isEditable: Bool {
+        switch WorkoutSource.classify(row.source) {
+        case .detected, .manual: return true
+        case .whoop, .apple, .lifting, .activityFile: return false
+        }
     }
 
     // MARK: - Load

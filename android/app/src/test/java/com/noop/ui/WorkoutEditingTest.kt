@@ -409,6 +409,91 @@ class WorkoutEditingTest {
         assertEquals(rebuilt, WorkoutEditing.preservingCaptured(rebuilt, null))
     }
 
+    // MARK: - preservingCaptured across a CHANGED window (#workout-edit-recalc)
+
+    /**
+     * Editing start / stop / duration changes WHICH slice of time the session covers, so the
+     * HR-derived values carried from the old row (strain, peak HR, zones) describe a window that no
+     * longer exists. Carrying them is how correcting 60 min down to 30 kept a 60-minute Effort, peak
+     * and calorie count. They are dropped instead — which also makes the row eligible for the strap-HR
+     * rescore (ManualWorkoutRescore.looksUnderScored / strain == null), so the numbers come back
+     * measured over the window actually saved rather than scaled or guessed.
+     * Twin of Swift `testPreservingCapturedDropsHrDerivedFieldsWhenTheWindowChanges`.
+     */
+    @Test
+    fun preservingCaptured_dropsHrDerivedFieldsWhenWindowChanges() {
+        val old = row("my-whoop", 100, 3700, "Running", "manual", avgHr = 140, maxHr = 175, strain = 13.5)
+            .copy(energyKcal = 420.0, distanceM = 10_000.0, zonesJSON = "{\"z1\":50}",
+                  notes = "note", steps = 4_200, routePolyline = "abc")
+        // Same start, stop pulled in to 30 min. The dialog pre-fills Calories / Avg HR from the stored
+        // row, so an untouched form re-offers the OLD numbers verbatim.
+        val edited = row("my-whoop", 100, 1900, "Running", "manual", avgHr = 140)
+            .copy(energyKcal = 420.0, distanceM = 10_000.0, durationS = 1_800.0)
+        val merged = WorkoutEditing.preservingCaptured(edited, old)
+        assertNull(merged.strain)      // a 60-minute Effort must not survive onto a 30-minute session
+        assertNull(merged.maxHr)
+        assertNull(merged.zonesJSON)
+        assertNull(merged.energyKcal)  // untouched calories measure the old window, so they go too
+        assertNull(merged.avgHr)
+        // Not HR-derived over the window: the user owns distance; steps / notes / route carry as before.
+        assertEquals(10_000.0, merged.distanceM)
+        assertEquals(4_200, merged.steps)
+        assertEquals("note", merged.notes)
+        assertEquals("abc", merged.routePolyline)
+    }
+
+    /**
+     * A calories / Avg HR value the user actually RETYPED is theirs — a changed window does not
+     * discard it. Only the untouched pre-fill is treated as stale.
+     */
+    @Test
+    fun preservingCaptured_keepsRetypedNumbersAcrossWindowChange() {
+        val old = row("my-whoop", 100, 3700, "Running", "manual", avgHr = 140, maxHr = 175, strain = 13.5)
+            .copy(energyKcal = 420.0)
+        val edited = row("my-whoop", 100, 1900, "Running", "manual", avgHr = 150)
+            .copy(energyKcal = 260.0)
+        val merged = WorkoutEditing.preservingCaptured(edited, old)
+        assertEquals(260.0, merged.energyKcal)
+        assertEquals(150, merged.avgHr)
+        assertNull(merged.strain)   // nothing the user typed can vouch for the old Effort
+    }
+
+    /** An edit that leaves the window alone (a sport rename) behaves exactly as it always did. */
+    @Test
+    fun preservingCaptured_carriesEverythingWhenWindowUnchanged() {
+        val old = row("my-whoop", 100, 3700, "Workout", "manual", avgHr = 130, maxHr = 175, strain = 13.5)
+            .copy(energyKcal = 420.0)
+        val edited = row("my-whoop", 100, 3700, "Running", "manual", avgHr = 130).copy(energyKcal = 420.0)
+        val merged = WorkoutEditing.preservingCaptured(edited, old)
+        assertEquals(13.5, merged.strain!!, 1e-9)
+        assertEquals(175, merged.maxHr)
+        assertEquals(420.0, merged.energyKcal)
+    }
+
+    @Test
+    fun windowChanged_detectsStartOrStopMove() {
+        val old = row("my-whoop", 100, 3700, "Running", "manual")
+        assertFalse(WorkoutEditing.windowChanged(row("my-whoop", 100, 3700, "Cycling", "manual"), old))
+        assertTrue(WorkoutEditing.windowChanged(row("my-whoop", 160, 3700, "Running", "manual"), old))
+        assertTrue(WorkoutEditing.windowChanged(row("my-whoop", 100, 1900, "Running", "manual"), old))
+        // A fresh add has no window to differ from.
+        assertFalse(WorkoutEditing.windowChanged(row("my-whoop", 100, 3700, "Running", "manual"), null))
+    }
+
+    /**
+     * #18's note says the graph, zones and Effort "stay from the recorded session" — after a window
+     * change that is no longer true, because those fields were just dropped. A diagnostic may only
+     * assert what it can attribute, so the note must go quiet rather than describe a session state
+     * that no longer exists.
+     */
+    @Test
+    fun avgHrEdited_falseWhenWindowChanged() {
+        val old = row("my-whoop", 100, 3700, "Running", "manual", avgHr = 130, strain = 13.5)
+        val built = WorkoutEditing.preservingCaptured(
+            row("my-whoop", 100, 1900, "Running", "manual", avgHr = 150), old)
+        assertFalse(WorkoutEditing.avgHrEdited(built, old))
+    }
+
     // MARK: - avgHrEdited (#18 honest disclosure)
 
     @Test

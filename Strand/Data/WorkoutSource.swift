@@ -329,11 +329,72 @@ enum WorkoutSource: Equatable {
     /// from `old`. `steps` (#1058) has no sheet field at all, so it is carried like the others (#1444).
     static func preservingCaptured(_ row: WorkoutRow, from old: WorkoutRow?) -> WorkoutRow {
         guard let old else { return row }
+        // #workout-edit-recalc: a moved start/stop means every HR-derived value below was measured over
+        // a window this row no longer covers, so carrying them states something the data cannot support
+        // — a 60-minute Effort, peak and calorie count on a session the user just corrected to 30. Drop
+        // them. The cleared row then satisfies the rescore's existing eligibility gates
+        // (ManualWorkoutRescore.looksUnderScored / strain == nil), so IntelligenceEngine recomputes the
+        // session from the strap HR banked for the NEW window. Where there is no strap HR to recompute
+        // from, the fields stay empty rather than scaled or guessed.
+        //
+        // Calories and Avg HR are sheet fields pre-filled from the stored row, so "unchanged from old"
+        // is how we tell an untouched pre-fill (stale — drop it) from a number the user retyped for the
+        // corrected session (theirs — keep it). Twin of Kotlin WorkoutEditing.preservingCaptured.
+        let moved = windowChanged(row, from: old)
         return WorkoutRow(startTs: row.startTs, endTs: row.endTs, sport: row.sport,
                           source: row.source, durationS: row.durationS,
-                          energyKcal: row.energyKcal, avgHr: row.avgHr,
-                          maxHr: old.maxHr, strain: old.strain, distanceM: row.distanceM,
-                          zonesJSON: old.zonesJSON, notes: old.notes, steps: old.steps)
+                          energyKcal: moved && row.energyKcal == old.energyKcal ? nil : row.energyKcal,
+                          avgHr: moved && row.avgHr == old.avgHr ? nil : row.avgHr,
+                          maxHr: moved ? nil : old.maxHr,
+                          strain: moved ? nil : old.strain,
+                          distanceM: row.distanceM,
+                          zonesJSON: moved ? nil : old.zonesJSON,
+                          notes: old.notes, steps: old.steps)
+    }
+
+    /// Does this edit move the session's time window — a changed start, stop or duration?
+    ///
+    /// The distinction matters because every HR-derived value on a row (strain, peak HR, zones, and the
+    /// calories/average the sheet pre-fills) is measured OVER that window. Rename the sport and they
+    /// still describe the session truthfully; pull the stop time in by half an hour and they describe a
+    /// session that no longer exists. `preservingCaptured` drops them in the second case rather than
+    /// carrying a 60-minute Effort onto a 30-minute bout. False for a fresh add (no old window).
+    /// Twin of Kotlin `WorkoutEditing.windowChanged`. (#workout-edit-recalc)
+    static func windowChanged(_ row: WorkoutRow, from old: WorkoutRow?) -> Bool {
+        guard let old else { return false }
+        return row.startTs != old.startTs || row.endTs != old.endTs
+    }
+
+    // MARK: - Start / Stop / Duration linking (#workout-edit-times)
+    //
+    // The edit form shows all three, and editing any one updates the others: picking a stop time sets the
+    // duration, and typing a duration moves the stop time. Both directions live here as pure functions so
+    // the Kotlin twin (`WorkoutEditing.durationMinBetween` / `endSecFrom`) can be pinned against this one
+    // by oracle rather than by eye. Whole minutes is the stored granularity — `buildManualRow` takes a
+    // duration in minutes — so a picked stop time rounds to the nearest minute.
+
+    /// Whole minutes between `startSec` and `endSec`, rounded to nearest, floored at 1. A stop time on or
+    /// before the start collapses to that 1-minute floor rather than making a zero/negative session.
+    static func durationMinBetween(startSec: Int, endSec: Int) -> Int {
+        let seconds = endSec - startSec
+        if seconds <= 0 { return 1 }
+        return max(1, Int((Double(seconds) / 60.0).rounded()))
+    }
+
+    /// The stop time implied by a start plus a whole-minute duration. Inverse of `durationMinBetween`.
+    static func endSecFrom(startSec: Int, durationMin: Int) -> Int {
+        startSec + durationMin * 60
+    }
+
+    /// `durationMinBetween` over `Date`s — what the sheet's two pickers hand in.
+    static func durationMinBetween(start: Date, end: Date) -> Int {
+        durationMinBetween(startSec: Int(start.timeIntervalSince1970), endSec: Int(end.timeIntervalSince1970))
+    }
+
+    /// `endSecFrom` over `Date`s — what the sheet shows in the Stop picker.
+    static func end(from start: Date, durationMin: Int) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(endSecFrom(startSec: Int(start.timeIntervalSince1970),
+                                                            durationMin: durationMin)))
     }
 
     /// Build a retroactive manual workout (source "manual", persisted under the strap deviceId by the

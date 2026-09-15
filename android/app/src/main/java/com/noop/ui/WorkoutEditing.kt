@@ -347,7 +347,7 @@ object WorkoutEditing {
      */
     fun preservingCaptured(row: WorkoutRow, old: WorkoutRow?): WorkoutRow {
         if (old == null) return row
-        return row.copy(
+        val carried = row.copy(
             maxHr = old.maxHr,
             strain = old.strain,
             distanceM = row.distanceM,
@@ -360,6 +360,40 @@ object WorkoutEditing {
             // the rest. Twin of Swift WorkoutSource.preservingCaptured.
             steps = old.steps,
         )
+        // #workout-edit-recalc: a moved start/stop means every HR-derived value above was measured over
+        // a window this row no longer covers, so carrying them states something the data cannot support
+        // — a 60-minute Effort, peak and calorie count on a session the user just corrected to 30. Drop
+        // them. The cleared row then satisfies the rescore's existing eligibility gates
+        // (ManualWorkoutRescore.looksUnderScored / strain == null), so IntelligenceEngine recomputes the
+        // session from the strap HR banked for the NEW window. Where there is no strap HR to recompute
+        // from, the fields stay empty rather than scaled or guessed.
+        //
+        // Calories and Avg HR are sheet fields pre-filled from the stored row, so "unchanged from old"
+        // is how we tell an untouched pre-fill (stale — drop it) from a number the user retyped for the
+        // corrected session (theirs — keep it). Twin of Swift WorkoutSource.preservingCaptured.
+        if (!windowChanged(row, old)) return carried
+        return carried.copy(
+            maxHr = null,
+            strain = null,
+            zonesJSON = null,
+            energyKcal = if (row.energyKcal == old.energyKcal) null else row.energyKcal,
+            avgHr = if (row.avgHr == old.avgHr) null else row.avgHr,
+        )
+    }
+
+    /**
+     * Does this edit move the session's time window — a changed start, stop or duration?
+     *
+     * The distinction matters because every HR-derived value on a row (strain, peak HR, zones, and the
+     * calories/average the dialog pre-fills) is measured OVER that window. Rename the sport and they
+     * still describe the session truthfully; pull the stop time in by half an hour and they describe a
+     * session that no longer exists. [preservingCaptured] drops them in the second case rather than
+     * carrying a 60-minute Effort onto a 30-minute bout. False for a fresh add (no old window).
+     * Twin of Swift `WorkoutSource.windowChanged`. (#workout-edit-recalc)
+     */
+    fun windowChanged(row: WorkoutRow, old: WorkoutRow?): Boolean {
+        if (old == null) return false
+        return row.startTs != old.startTs || row.endTs != old.endTs
     }
 
     /**
@@ -372,9 +406,35 @@ object WorkoutEditing {
      */
     fun avgHrEdited(built: WorkoutRow, old: WorkoutRow?): Boolean {
         if (old == null) return false
+        // #workout-edit-recalc: after a window change there is no captured strain/zones left to go stale
+        // — preservingCaptured just dropped them — so the note's claim that the graph, zones and Effort
+        // "stay from the recorded session" would describe a state that no longer exists. A diagnostic
+        // may only assert what it can attribute, so it goes quiet instead.
+        if (windowChanged(built, old)) return false
         val captured = old.strain != null || !old.zonesJSON.isNullOrEmpty()
         return captured && built.avgHr != old.avgHr
     }
+
+    // MARK: - Start / Stop / Duration linking (#workout-edit-times)
+    //
+    // The edit dialog shows all three, and editing any one updates the others: picking a stop time sets
+    // the duration, and typing a duration moves the stop time. Twin of the Swift
+    // `WorkoutSource.durationMinBetween` / `endSecFrom`, pinned against that implementation by oracle in
+    // WorkoutTimeLinkTest. Whole minutes is the stored granularity ([buildManualRow] takes minutes), so a
+    // picked stop time rounds to the nearest minute.
+
+    /**
+     * Whole minutes between [startSec] and [endSec], rounded to nearest, floored at 1. A stop time on or
+     * before the start collapses to that 1-minute floor rather than making a zero/negative session.
+     */
+    fun durationMinBetween(startSec: Long, endSec: Long): Int {
+        val seconds = endSec - startSec
+        if (seconds <= 0L) return 1
+        return maxOf(1, (seconds / 60.0).roundToInt())
+    }
+
+    /** The stop time implied by a start plus a whole-minute duration. Inverse of [durationMinBetween]. */
+    fun endSecFrom(startSec: Long, durationMin: Int): Long = startSec + durationMin.toLong() * 60L
 
     /**
      * Build a retroactive manual workout (source "manual", written under the strap [deviceId] by the

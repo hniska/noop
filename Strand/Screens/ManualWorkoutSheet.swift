@@ -150,6 +150,15 @@ struct ManualWorkoutSheet: View {
                         .labelsHidden()
                         .accessibilityLabel("Start date and time")
                 }
+                // #workout-edit-times: Stop is DERIVED from start + duration, and picking one rewrites the
+                // duration, so the three fields stay linked in both directions. Deriving it (rather than
+                // holding a third @State) means start and duration can never drift out of agreement with it.
+                field(String(localized: "Stop")) {
+                    DatePicker("", selection: endBinding, in: ...Date(),
+                               displayedComponents: [.date, .hourAndMinute])
+                        .labelsHidden()
+                        .accessibilityLabel("Stop date and time")
+                }
                 field(String(localized: "Duration")) {
                     HStack(spacing: 12) {
                         Stepper(value: $durationMin, in: 1...(24 * 60), step: 5) {
@@ -374,6 +383,19 @@ struct ManualWorkoutSheet: View {
 
     private var inputShape: RoundedRectangle { RoundedRectangle(cornerRadius: 10, style: .continuous) }
 
+    /// The Stop picker's binding: reads as start + duration, and a picked stop writes back a whole-minute
+    /// duration (clamped to the 1…24 h `buildManualRow` accepts). Both directions go through the shared
+    /// `WorkoutSource` helpers that the Kotlin twin is pinned against.
+    private var endBinding: Binding<Date> {
+        Binding(
+            get: { WorkoutSource.end(from: start, durationMin: durationMin) },
+            set: { newEnd in
+                let minutes = WorkoutSource.durationMinBetween(start: start, end: newEnd)
+                durationMin = min(24 * 60, max(1, minutes))
+            }
+        )
+    }
+
     private var durationLabel: String {
         let h = durationMin / 60, m = durationMin % 60
         if h > 0 && m > 0 { return "\(h)h \(m)m" }
@@ -416,6 +438,11 @@ struct ManualWorkoutSheet: View {
     /// this is purely an honest disclosure. nil for a fresh add, or when nothing captured would go stale.
     private var avgHrEditedNote: Bool {
         guard let editing, let built = builtRow else { return false }
+        // #workout-edit-recalc: after a window change there is no captured strain/zones left to go stale
+        // — preservingCaptured just dropped them — so this note's claim that the graph, zones and Effort
+        // "stay from the recorded session" would describe a state that no longer exists. A diagnostic
+        // may only assert what it can attribute, so it goes quiet instead.
+        if WorkoutSource.windowChanged(built, from: editing) { return false }
         let captured = editing.strain != nil || editing.zonesJSON != nil
         return captured && built.avgHr != editing.avgHr
     }

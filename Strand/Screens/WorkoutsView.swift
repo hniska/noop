@@ -264,8 +264,14 @@ struct WorkoutsView: View {
             // detail rides its own NavigationStack inside the sheet (the Done toolbar item + iOS
             // grabber give the dismiss affordances). Mirrors HealthView presenting MetricDetailView.
             NavigationStack {
-                WorkoutDetailView(row: target.row)
-                    .environmentObject(repo)
+                WorkoutDetailView(row: target.row, onEdit: { row in
+                    // Close the detail first, then open the edit sheet on the next runloop pass — two
+                    // sheets presented in the same pass fight over the presentation and the second is
+                    // silently dropped.
+                    detail = nil
+                    DispatchQueue.main.async { editWorkout(row) }
+                })
+                .environmentObject(repo)
             }
             #if os(iOS)
             .noopSheetPresentation(largeFirst: true)

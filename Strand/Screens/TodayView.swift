@@ -221,6 +221,11 @@ struct TodayView: View {
     @EnvironmentObject var router: NavRouter
     /// The "update ringer", the bell in the top bar opens this inbox; dismissed Today cards post into it.
     @EnvironmentObject var updateStore: UpdateStore
+    /// #workout-edit-recalc: editing a session from Today's detail sheet has to re-score it, exactly as
+    /// the Workouts screen does after its own edit — otherwise a corrected start/stop keeps whatever
+    /// numbers the old window left behind until the next 15-minute analyze tick. Injected at the root by
+    /// `StrandApp` / `StrandiOSApp`, the same object `SleepView` and `HealthView` read.
+    @EnvironmentObject var intelligence: IntelligenceEngine
 
     // Imperial/Metric display preference (D#103). Only the Weight tile carries a convertible unit here.
     @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
@@ -315,6 +320,9 @@ struct TodayView: View {
         let id = UUID()
     }
     @State private var workoutDetail: WorkoutDetailTarget?
+    /// #workout-edit-times: the session being edited from that detail sheet. Today hosts the same
+    /// `ManualWorkoutSheet` the Workouts list uses, so an edit started here saves by the identical path.
+    @State private var workoutEdit: WorkoutDetailTarget?
     @State private var appleDays: [AppleDaily] = []
     // Design Reset / #582, the pinned "Your cards" values (Stress / Fitness age / Vitality), surfaced
     // on Today so the buried Explore features sit on the home screen. Loaded in loadAll; nil hides the row.
@@ -1586,14 +1594,35 @@ struct TodayView: View {
         // NavigationStack because these shared screens are not in a per-screen one — mirrors WorkoutsView.
         .sheet(item: $workoutDetail) { target in
             NavigationStack {
-                WorkoutDetailView(row: target.row)
-                    .environmentObject(repo)
+                WorkoutDetailView(row: target.row, onEdit: { row in
+                    // Close the detail first, then open the edit sheet on the next runloop pass — two
+                    // sheets presented in the same pass fight over the presentation and the second is
+                    // silently dropped. Mirrors WorkoutsView's own detail → edit hand-off.
+                    workoutDetail = nil
+                    DispatchQueue.main.async { workoutEdit = WorkoutDetailTarget(row: row) }
+                })
+                .environmentObject(repo)
             }
             #if os(iOS)
             .noopSheetPresentation(largeFirst: true)
             #else
             .frame(width: 620, height: 720)
             #endif
+        }
+        // #workout-edit-times: the same edit form the Workouts list opens, saving by the identical path
+        // (`saveManualWorkout(_:replacing:)`), then reloading Today so the corrected times show at once.
+        .sheet(item: $workoutEdit) { target in
+            ManualWorkoutSheet(editing: target.row) { row, replacing in
+                Task {
+                    await repo.saveManualWorkout(row, replacing: replacing)
+                    // #workout-edit-recalc: a changed start/stop cleared the session's HR-derived values
+                    // (WorkoutSource.preservingCaptured), so re-score NOW to refill them from the strap HR
+                    // banked for the corrected window — the same call WorkoutsView makes after its edit.
+                    // Without it Today showed a blank Effort/calories until the next 15-minute tick.
+                    await intelligence.analyzeRecent()
+                    await loadAll()
+                }
+            }
         }
         #if os(iOS)
         .fullScreenCover(isPresented: $showLiveSession) {

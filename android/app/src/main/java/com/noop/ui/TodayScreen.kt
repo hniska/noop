@@ -694,6 +694,10 @@ fun TodayScreen(
     // #1694: the Latest-Workouts tile that was tapped. Held HERE, not inside the section: the Today
     // sections are LazyColumn items, and a disposed item would take an open sheet down with it.
     var selectedWorkoutRow by remember { mutableStateOf<WorkoutRow?>(null) }
+    // #workout-edit-times: the row whose start/stop/details are being edited from the detail sheet. Today
+    // hosts the same ManualWorkoutDialog the Workouts screen uses, so an edit started here saves by the
+    // identical path (vm.saveManualWorkout with `replacing`).
+    var editWorkoutRow by remember { mutableStateOf<WorkoutRow?>(null) }
     // LIVE SESSIONS (beta, default ON): the "Start session" entry under the hero + its full-screen Dialog
     // (the same presentation the live-workout overlay / Charge breakdown use — deliberately NOT a nav
     // destination, so dismissing it leaves the session's runner coaching and this entry is the way back
@@ -1849,9 +1853,27 @@ fun TodayScreen(
         }
     }
 
-    // #1694: the tapped Latest-Workouts session, in the same read-only sheet the Workouts list opens.
+    // #1694: the tapped Latest-Workouts session, in the same sheet the Workouts list opens. It now offers
+    // Edit (detected/manual rows only); Delete and Dismiss stay out, so a tap from Today still carries no
+    // destructive action.
     selectedWorkoutRow?.let { row ->
-        WorkoutDetailSheet(vm = viewModel, row = row, onDismiss = { selectedWorkoutRow = null })
+        WorkoutDetailSheet(
+            vm = viewModel,
+            row = row,
+            onDismiss = { selectedWorkoutRow = null },
+            onEdit = { selectedWorkoutRow = null; editWorkoutRow = it },
+        )
+    }
+
+    editWorkoutRow?.let { row ->
+        ManualWorkoutDialog(
+            editing = row,
+            onDismiss = { editWorkoutRow = null },
+            onSave = { saved, replacing ->
+                viewModel.saveManualWorkout(saved, replacing)
+                editWorkoutRow = null
+            },
+        )
     }
 
     // LIVE SESSIONS (beta): the full-screen session dialog — the same presentation the live-workout

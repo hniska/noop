@@ -308,6 +308,44 @@ final class WorkoutSourceTests: XCTestCase {
         XCTAssertNil(build(1_000_001))
     }
 
+    // MARK: - Start / Stop / Duration linking (#workout-edit-times)
+
+    /// The edit form links all three fields, so both directions must agree. These are the same cases the
+    /// Kotlin twin pins (WorkoutTimeLinkTest), including every rounding boundary and the degenerate spans
+    /// where a stop time lands on or before the start.
+    func testDurationMinBetweenRoundsToNearestMinuteAndFloorsAtOne() {
+        let start = 1_700_000_000
+        // Degenerate: a stop on or before the start never makes a zero/negative session.
+        XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: start - 3600), 1)
+        XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: start), 1)
+        // Rounding boundaries: 89 s stays 1 min, 90 s rounds up to 2.
+        XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: start + 29), 1)
+        XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: start + 89), 1)
+        XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: start + 90), 2)
+        XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: start + 3_629), 60)
+        XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: start + 3_630), 61)
+        XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: start + 86_400), 1_440)
+    }
+
+    func testEndSecFromIsTheInverseOfDurationMinBetween() {
+        let start = 1_700_000_000
+        XCTAssertEqual(WorkoutSource.endSecFrom(startSec: start, durationMin: 45), start + 2_700)
+        XCTAssertEqual(WorkoutSource.endSecFrom(startSec: start, durationMin: 1_440), start + 86_400)
+        // A duration set from a picked stop time survives being turned back into a stop time.
+        for minutes in [1, 7, 45, 90, 1_440] {
+            let end = WorkoutSource.endSecFrom(startSec: start, durationMin: minutes)
+            XCTAssertEqual(WorkoutSource.durationMinBetween(startSec: start, endSec: end), minutes)
+        }
+    }
+
+    /// The `Date` overloads the sheet's two pickers use agree with the second-based pair.
+    func testDateOverloadsAgreeWithTheSecondBasedHelpers() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let end = WorkoutSource.end(from: start, durationMin: 46)
+        XCTAssertEqual(end.timeIntervalSince1970, start.timeIntervalSince1970 + 2_760)
+        XCTAssertEqual(WorkoutSource.durationMinBetween(start: start, end: end), 46)
+    }
+
     // MARK: - preservingCaptured
 
     func testPreservingCapturedTakesDistanceFromTheRebuiltRowNotOld() {
@@ -350,6 +388,74 @@ final class WorkoutSourceTests: XCTestCase {
     func testPreservingCapturedIsNoOpForFreshAdd() {
         let rebuilt = row(start: 100, end: 3700, sport: "Running", source: "manual", avgHr: 140)
         XCTAssertEqual(WorkoutSource.preservingCaptured(rebuilt, from: nil), rebuilt)
+    }
+
+    // MARK: - preservingCaptured across a CHANGED window (#workout-edit-recalc)
+
+    /// Editing start / stop / duration changes WHICH slice of time the session covers, so the
+    /// HR-derived values carried from the old row (strain, peak HR, zones) describe a window that no
+    /// longer exists. Carrying them is how correcting 60 min down to 30 kept a 60-minute Effort, peak
+    /// and calorie count. They are dropped instead — which also makes the row eligible for the
+    /// strap-HR rescore (`ManualWorkoutRescore.looksUnderScored` / `strain == nil`), so the numbers
+    /// come back measured over the window actually saved rather than scaled or guessed.
+    /// Kotlin twin: `preservingCaptured_dropsHrDerivedFieldsWhenWindowChanges`.
+    func testPreservingCapturedDropsHrDerivedFieldsWhenTheWindowChanges() {
+        let old = WorkoutRow(startTs: 100, endTs: 3_700, sport: "Running", source: "manual",
+                             durationS: 3_600, energyKcal: 420, avgHr: 140, maxHr: 175, strain: 13.5,
+                             distanceM: 10_000, zonesJSON: "{\"z1\":50}", notes: "note", steps: 4_200)
+        // Same start, stop pulled in to 30 min. The sheet pre-fills its Calories / Avg HR fields from
+        // the stored row, so an untouched form re-offers the OLD numbers verbatim.
+        let edited = WorkoutRow(startTs: 100, endTs: 1_900, sport: "Running", source: "manual",
+                                durationS: 1_800, energyKcal: 420, avgHr: 140, maxHr: nil, strain: nil,
+                                distanceM: 10_000, zonesJSON: nil, notes: nil, steps: nil)
+        let merged = WorkoutSource.preservingCaptured(edited, from: old)
+        XCTAssertNil(merged.strain, "a 60-minute Effort must not survive onto a 30-minute session")
+        XCTAssertNil(merged.maxHr)
+        XCTAssertNil(merged.zonesJSON)
+        XCTAssertNil(merged.energyKcal, "untouched calories measure the old window, so they go too")
+        XCTAssertNil(merged.avgHr)
+        // Not HR-derived over the window: the user owns distance, and steps / notes carry as before.
+        XCTAssertEqual(merged.distanceM, 10_000)
+        XCTAssertEqual(merged.steps, 4_200)
+        XCTAssertEqual(merged.notes, "note")
+    }
+
+    /// A calories / Avg HR value the user actually RETYPED is theirs — a changed window doesn't
+    /// discard it. Only the untouched pre-fill is treated as stale.
+    func testPreservingCapturedKeepsRetypedNumbersAcrossAWindowChange() {
+        let old = fullRow(start: 100, end: 3_700, sport: "Running", source: "manual",
+                          avgHr: 140, kcal: 420, strain: 13.5, maxHr: 175)
+        let edited = fullRow(start: 100, end: 1_900, sport: "Running", source: "manual",
+                             avgHr: 150, kcal: 260)
+        let merged = WorkoutSource.preservingCaptured(edited, from: old)
+        XCTAssertEqual(merged.energyKcal, 260)
+        XCTAssertEqual(merged.avgHr, 150)
+        XCTAssertNil(merged.strain, "nothing the user typed can vouch for the old Effort")
+    }
+
+    /// An edit that leaves the window alone (a sport rename) behaves exactly as it always did.
+    func testPreservingCapturedStillCarriesEverythingWhenTheWindowIsUnchanged() {
+        let old = fullRow(start: 100, end: 3_700, sport: "Workout", source: "manual",
+                          avgHr: 130, kcal: 420, strain: 13.5, maxHr: 175)
+        let merged = WorkoutSource.preservingCaptured(
+            fullRow(start: 100, end: 3_700, sport: "Running", source: "manual", avgHr: 130, kcal: 420),
+            from: old)
+        XCTAssertEqual(merged.strain, 13.5)
+        XCTAssertEqual(merged.maxHr, 175)
+        XCTAssertEqual(merged.energyKcal, 420)
+    }
+
+    func testWindowChangedDetectsAStartOrStopMove() {
+        let old = fullRow(start: 100, end: 3_700, sport: "Running", source: "manual")
+        XCTAssertFalse(WorkoutSource.windowChanged(
+            fullRow(start: 100, end: 3_700, sport: "Cycling", source: "manual"), from: old))
+        XCTAssertTrue(WorkoutSource.windowChanged(
+            fullRow(start: 160, end: 3_700, sport: "Running", source: "manual"), from: old))
+        XCTAssertTrue(WorkoutSource.windowChanged(
+            fullRow(start: 100, end: 1_900, sport: "Running", source: "manual"), from: old))
+        // A fresh add has no window to differ from.
+        XCTAssertFalse(WorkoutSource.windowChanged(
+            fullRow(start: 100, end: 3_700, sport: "Running", source: "manual"), from: nil))
     }
 
     // MARK: - Filter predicate (#64)

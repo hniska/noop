@@ -1253,7 +1253,13 @@ private fun SessionsSection(
     }
 
     selectedRow?.let { row ->
-        WorkoutDetailSheet(vm = vm, row = row, onDismiss = { selectedRow = null })
+        WorkoutDetailSheet(
+            vm = vm,
+            row = row,
+            onDismiss = { selectedRow = null },
+            // Close the sheet first, then hand the row to the screen's own edit dialog.
+            onEdit = { selectedRow = null; onEdit(it, false) },
+        )
     }
 }
 
@@ -1483,7 +1489,16 @@ private fun SessionRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: () -> Unit) {
+internal fun WorkoutDetailSheet(
+    vm: AppViewModel,
+    row: WorkoutRow,
+    onDismiss: () -> Unit,
+    // #workout-edit-times: when a host can open the edit dialog, the sheet offers Edit for the rows the
+    // ••• menu already allows editing (detected + manual). null = the sheet stays read-only. Delete and
+    // Dismiss deliberately stay OUT of here, so a tap from Today still carries no destructive action
+    // (#1694's rule); only the times/details edit is reachable.
+    onEdit: ((WorkoutRow) -> Unit)? = null,
+) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // Per-window reads (#410): the HR curve (downsampled bucket means) and the HR-zone split. Zones
@@ -1542,6 +1557,20 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
                 }
                 val (srcLabel, srcTint) = row.sourceBadge
                 SourceBadge(srcLabel, tint = srcTint)
+            }
+
+            // Edit this session's start, stop and details. Imported rows stay read-only (the ••• menu's
+            // "Duplicate as manual" remains their path), matching the source rule the list already uses.
+            val editable = WorkoutEditing.classify(row.source).let {
+                it == WorkoutSource.DETECTED || it == WorkoutSource.MANUAL
+            }
+            if (onEdit != null && editable) {
+                NoopButton(
+                    text = "Edit",
+                    kind = NoopButtonKind.Secondary,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onEdit(row) },
+                )
             }
             CardDivider()
             DetailRow("Time", timeRangeLabel(row.startTs, row.endTs))
@@ -2018,7 +2047,7 @@ private fun Cell(text: String, modifier: Modifier, color: Color? = null) {
 // dialog to plain numeric fields — the persisted startTs is identical).
 
 @Composable
-private fun ManualWorkoutDialog(
+internal fun ManualWorkoutDialog(
     editing: WorkoutRow?,
     isCopy: Boolean = false,
     onDismiss: () -> Unit,
@@ -2114,7 +2143,24 @@ private fun ManualWorkoutDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SportPickerField(sport, onChange = { sport = it })
-                StartTimeField(startMillis, onPick = { startMillis = it })
+                TimeField(uiString(R.string.l10n_workouts_screen_started_faa9e7e7), startMillis,
+                    onPick = { startMillis = it })
+                // #workout-edit-times: Stop is DERIVED from start + duration, and picking one rewrites the
+                // duration, so the three fields stay linked in both directions. Hidden while the duration
+                // field is mid-edit (unparseable), since there is no stop time to show then. Twin of the
+                // macOS ManualWorkoutSheet's endBinding.
+                durationMin.trim().toIntOrNull()?.let { dur ->
+                    TimeField(
+                        "Stopped",
+                        WorkoutEditing.endSecFrom(startMillis / 1000L, dur) * 1000L,
+                        onPick = { picked ->
+                            durationMin = WorkoutEditing
+                                .durationMinBetween(startMillis / 1000L, picked / 1000L)
+                                .coerceAtMost(24 * 60)
+                                .toString()
+                        },
+                    )
+                }
                 DialogField("Duration (minutes)", durationMin, onChange = { durationMin = it }, numeric = true)
                 DialogField("Distance ($distUnit, optional)", distance, onChange = { distance = it }, numeric = true)
                 DialogField("Avg HR (bpm, optional)", avgHr, onChange = { avgHr = it }, numeric = true)
@@ -2184,11 +2230,11 @@ private fun ManualWorkoutDialog(
  * picker, then chains to a time picker, both capped at now (you can't log a workout in the future).
  */
 @Composable
-private fun StartTimeField(millis: Long, onPick: (Long) -> Unit) {
+private fun TimeField(label: String, millis: Long, onPick: (Long) -> Unit) {
     val context = LocalContext.current
     val label = remember(millis) { SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(java.util.Date(millis)) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(uiString(R.string.l10n_workouts_screen_started_faa9e7e7), style = NoopType.footnote, color = Palette.textSecondary)
+        Text(label, style = NoopType.footnote, color = Palette.textSecondary)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
