@@ -2,7 +2,6 @@ package com.noop.ui
 
 import com.noop.data.DailyMetric
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,15 +27,11 @@ class KeyMetricSkinTempTest {
         assertEquals("skinTemp", KeyMetric.SKIN_TEMP.raw)
     }
 
-    @Test fun notInDefaultOrder() {
-        assertFalse(KeyMetric.defaultOrder.contains(KeyMetric.SKIN_TEMP))
-    }
-
-    @Test fun blankLayoutStillExcludesIt() {
-        // A fresh install (blank saved layout) decodes to defaultOrder, which must not have picked up
-        // the new case — the whole point of adding it to `entries`/CaseIterable without touching
-        // defaultOrder.
-        assertTrue(KeyMetricPrefs.decodeEnabled("").none { it == KeyMetric.SKIN_TEMP })
+    @Test fun offeredInTheEditorAndShownByDefault() {
+        // Own-build Today: the editor lists it (it was missing before, so nobody could turn it on), and a
+        // fresh install (blank saved layout) shows it.
+        assertTrue(KeyMetric.canonicalOrder.contains(KeyMetric.SKIN_TEMP))
+        assertTrue(KeyMetricPrefs.decodeEnabled("").contains(KeyMetric.SKIN_TEMP))
     }
 
     private fun day(skinTempDevC: Double?) =

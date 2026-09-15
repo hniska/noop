@@ -32,10 +32,9 @@ enum class KeyMetric(val raw: String, @StringRes val titleRes: Int) {
     WEIGHT("weight", R.string.today_metric_weight),
     CALORIES("calories", R.string.today_metric_calories),
     // Added 2026-08-24 (queue 11c follow-up): Skin Temp was already a "Your Cards" (DashboardCard)
-    // option, but was never offered as a Key Metrics tile — not a bug, just never added. Reuses
-    // DashboardCard.SKIN_TEMP's own title resource rather than adding a new one. New case, NOT added
-    // to defaultOrder below, so an existing user's saved layout (and a fresh install's default) is
-    // byte-identical to before; only opts in via the layout editor.
+    // option, but was never offered as a Key Metrics tile. Reuses DashboardCard.SKIN_TEMP's own title
+    // resource rather than adding a new one. Listed in canonicalOrder (the editor) and shown in
+    // defaultOrder after Respiratory. An existing user's saved layout is unchanged.
     SKIN_TEMP("skinTemp", R.string.today_card_skin_temp);
 
     companion object {
@@ -45,14 +44,14 @@ enum class KeyMetric(val raw: String, @StringRes val titleRes: Int) {
          *  [defaultOrder] can still be turned on. Byte-identical to the Swift `canonicalOrder`. */
         val canonicalOrder: List<KeyMetric> = listOf(
             CHARGE, EFFORT, REST, HRV, RESTING_HR,
-            BLOOD_OXYGEN, RESPIRATORY, STEPS, WEIGHT, CALORIES,
+            BLOOD_OXYGEN, RESPIRATORY, SKIN_TEMP, STEPS, WEIGHT, CALORIES,
         )
 
         /** The tiles shown when the layout isn't customised (and after Reset). Charge, Effort and Rest
          *  already show in the hero, and Blood Oxygen is left out; all four stay in the editor.
          *  Byte-identical to the Swift `defaultOrder`. */
         val defaultOrder: List<KeyMetric> = listOf(
-            HRV, RESTING_HR, RESPIRATORY, STEPS, WEIGHT, CALORIES,
+            HRV, RESTING_HR, RESPIRATORY, SKIN_TEMP, STEPS, WEIGHT, CALORIES,
         )
     }
 }

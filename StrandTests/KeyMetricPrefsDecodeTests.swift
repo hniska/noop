@@ -45,31 +45,31 @@ final class KeyMetricPrefsDecodeTests: XCTestCase {
         XCTAssertEqual(KeyMetricPrefs.decodeEnabled(""), KeyMetric.defaultOrder)
     }
 
-    /// Queue 11c follow-up (2026-08-24): `.skinTemp` is a NEW persisted case (Skin Temp was already a
-    /// "Your Cards" `DashboardCard` option, never a Key Metrics one). Pins the two contract points that
-    /// matter for adding a case without disturbing anyone's saved layout: the raw token round-trips
-    /// ("skinTemp", byte-identical to Kotlin's `KeyMetric.SKIN_TEMP.raw`), and it does NOT join
-    /// `defaultOrder` — a fresh install's default (and an existing user's saved layout) stays
-    /// byte-identical to before this case existed.
-    func testSkinTempRawTokenRoundTripsAndIsNotInDefaultOrder() {
+    /// Queue 11c follow-up (2026-08-24): `.skinTemp` is a persisted case added after the first cut. Its raw
+    /// token must round-trip ("skinTemp", byte-identical to Kotlin's `KeyMetric.SKIN_TEMP.raw`).
+    func testSkinTempRawTokenRoundTrips() {
         XCTAssertEqual(KeyMetric(rawValue: "skinTemp"), .skinTemp)
         XCTAssertEqual(KeyMetric.skinTemp.rawValue, "skinTemp")
-        XCTAssertFalse(KeyMetric.defaultOrder.contains(.skinTemp))
-        XCTAssertFalse(KeyMetricPrefs.decodeEnabled("").contains(.skinTemp))
     }
 
     /// Own-build Today: Charge, Effort and Rest already show in the hero, and Blood Oxygen is not wanted, so
-    /// a fresh (or reset) layout leaves those four tiles out. Twin of the Kotlin `KeyMetricDefaultOrderTest`.
-    func testDefaultOrderLeavesOutHeroScoresAndBloodOxygen() {
-        XCTAssertEqual(KeyMetric.defaultOrder, [.hrv, .restingHr, .respiratory, .steps, .weight, .calories])
+    /// a fresh (or reset) layout leaves those four tiles out. Skin Temp shows after Respiratory. Twin of the
+    /// Kotlin `KeyMetricDefaultOrderTest`.
+    func testDefaultOrderLeavesOutHeroScoresAndBloodOxygenAndShowsSkinTemp() {
+        XCTAssertEqual(KeyMetric.defaultOrder, [
+            .hrv, .restingHr, .respiratory, .skinTemp, .steps, .weight, .calories,
+        ])
         XCTAssertEqual(KeyMetricPrefs.decodeEnabled(""), KeyMetric.defaultOrder)
     }
 
-    /// The tiles left out of the default must stay in the editor, so a user can turn them on again.
-    func testEditorStillOffersEveryTileLeftOutOfTheDefault() {
+    /// The editor lists every tile, so a tile left out of the default can be turned on again. Skin Temp was
+    /// missing from the editor before, so nobody could turn it on.
+    func testEditorOffersEveryTile() {
         XCTAssertEqual(KeyMetric.canonicalOrder, [
-            .charge, .effort, .rest, .hrv, .restingHr, .bloodOxygen, .respiratory, .steps, .weight, .calories,
+            .charge, .effort, .rest, .hrv, .restingHr, .bloodOxygen, .respiratory, .skinTemp, .steps, .weight,
+            .calories,
         ])
+        XCTAssertEqual(Set(KeyMetric.canonicalOrder), Set(KeyMetric.allCases))
         XCTAssertTrue(KeyMetric.defaultOrder.allSatisfy(KeyMetric.canonicalOrder.contains))
     }
 }

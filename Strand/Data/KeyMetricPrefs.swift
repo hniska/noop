@@ -27,9 +27,8 @@ enum KeyMetric: String, CaseIterable, Identifiable {
     case weight
     case calories
     /// Added 2026-08-24 (queue 11c follow-up): Skin Temp was already a "Your Cards" (`DashboardCard`)
-    /// option, but was never offered as a Key Metrics tile — not a bug, just never added. New case, NOT
-    /// added to `defaultOrder` below, so an existing user's saved layout (and a fresh install's default)
-    /// is byte-identical to before; only opts in via the layout editor.
+    /// option, but was never offered as a Key Metrics tile. Listed in `canonicalOrder` (the editor) and
+    /// shown in `defaultOrder` after Respiratory. An existing user's saved layout is unchanged.
     case skinTemp
 
     var id: String { rawValue }
@@ -57,14 +56,14 @@ enum KeyMetric: String, CaseIterable, Identifiable {
     /// `defaultOrder` can still be turned on. Byte-identical to the Kotlin `canonicalOrder`.
     static let canonicalOrder: [KeyMetric] = [
         .charge, .effort, .rest, .hrv, .restingHr,
-        .bloodOxygen, .respiratory, .steps, .weight, .calories,
+        .bloodOxygen, .respiratory, .skinTemp, .steps, .weight, .calories,
     ]
 
     /// The tiles shown when the user hasn't customised the layout (and after Reset). Charge, Effort and Rest
     /// already show in the hero, and Blood Oxygen is left out; all four stay in the editor. Byte-identical
     /// to the Kotlin `defaultOrder`.
     static let defaultOrder: [KeyMetric] = [
-        .hrv, .restingHr, .respiratory, .steps, .weight, .calories,
+        .hrv, .restingHr, .respiratory, .skinTemp, .steps, .weight, .calories,
     ]
 }
 
