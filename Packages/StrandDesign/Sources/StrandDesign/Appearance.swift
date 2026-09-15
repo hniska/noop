@@ -33,8 +33,8 @@ public enum ChartStyle: String, CaseIterable, Identifiable, Sendable {
 /// rawValues and the same `sleep.chart.style` key, so a device reads its own choice consistently.
 /// Device-local (NOT in the `.noopbak` whitelist), like the Android pref.
 public enum SleepChartStyle: String, CaseIterable, Identifiable, Sendable {
-    case classic       // per-stage-rows timeline (the default, unchanged)
-    case filled        // stepped hypnogram filled to the baseline, NOOP sleep colours
+    case classic       // per-stage-rows timeline
+    case filled        // stepped hypnogram filled to the baseline, NOOP sleep colours (the default)
     case garminFilled  // the same filled chart in Garmin's blue/magenta ramp
     case ribbon        // slim band at each stage level, Oura's cream/blue ramp
 
@@ -63,7 +63,12 @@ public enum SleepChartStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public static func resolve(_ raw: String) -> SleepChartStyle { SleepChartStyle(rawValue: raw) ?? .classic }
+    /// The style an unset or unknown value draws: the filled stepped hypnogram. Every `@AppStorage` default
+    /// reads this, so the Sleep tab, the Today Stages card and Settings agree. Twin of Kotlin
+    /// `SleepChartStyle.DEFAULT`.
+    public static let defaultStyle: SleepChartStyle = .filled
+
+    public static func resolve(_ raw: String) -> SleepChartStyle { SleepChartStyle(rawValue: raw) ?? defaultStyle }
 }
 
 /// Which stage-colour ramp a sleep chart draws with: NOOP's own tokens, Oura's ramp (Ribbon), or Garmin's

@@ -651,24 +651,6 @@ fun SleepScreen(
                 SleepEmptyState()
             }
         } else {
-            // REST HERO — a scenic indigo backdrop with the night's sleep-performance score as a
-            // layered BevelGauge (Rest gradient), else a big rounded hours-slept headline. Mirrors the
-            // macOS SleepView.restHero. Presentation-only — reads the existing model figures. (Bevel)
-            // The score is a full-history latest (series.last), so it reads from `tilesModel` when
-            // the selected day's model failed to build (#940): real data over a zeroed gauge.
-            item {
-                RestHero(
-                    // The DISPLAYED night's score (keyed by its wake-day), so the hero tracks the
-                    // ◀/▶-navigated night instead of freezing on the full-history latest. When no night
-                    // resolves but history exists (#940), keep the old "real data over a zeroed gauge"
-                    // fallback to the latest score.
-                    score = if (night != null) heroPerformanceScore(night, days, imported)
-                            else tilesModel?.performance?.latest,
-                    asleepMin = model?.stages?.asleep,
-                    source = restHeroSource(imported, night?.dayKey ?: days.lastOrNull()?.day, activeIsOura),
-                    overline = nightLabel,
-                )
-            }
             // #sleep-layout: a compact "Arrange" affordance (the same Tune entry Today uses) opens the
             // reorder / show-hide sheet. Pinned just above the arrangeable cards.
             item {
@@ -943,6 +925,27 @@ fun SleepScreen(
                     }
                 }
               }
+            }
+            // REST HERO — the night's sleep-performance score as a liquid vessel, else a big hours-slept
+            // headline. It is the LAST item, below the arrangeable cards, so Sleep marks leads the screen.
+            // Mirrors the macOS SleepView.restHero. Presentation-only — reads the existing model figures.
+            // The score is a full-history latest (series.last), so it reads from `tilesModel` when
+            // the selected day's model failed to build (#940): real data over a zeroed gauge.
+            item {
+                Column {
+                    Spacer(Modifier.height(Metrics.selectorTopUp))
+                    RestHero(
+                        // The DISPLAYED night's score (keyed by its wake-day), so the hero tracks the
+                        // ◀/▶-navigated night instead of freezing on the full-history latest. When no night
+                        // resolves but history exists (#940), keep the old "real data over a zeroed gauge"
+                        // fallback to the latest score.
+                        score = if (night != null) heroPerformanceScore(night, days, imported)
+                                else tilesModel?.performance?.latest,
+                        asleepMin = model?.stages?.asleep,
+                        source = restHeroSource(imported, night?.dayKey ?: days.lastOrNull()?.day, activeIsOura),
+                        overline = nightLabel,
+                    )
+                }
             }
         }
     }

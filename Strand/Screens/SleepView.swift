@@ -45,7 +45,7 @@ struct SleepView: View {
     @State private var model: SleepModel?
     /// The Sleep tab's stage-chart shape (Settings → Appearance → Sleep chart). Display-only; Filled/Ribbon
     /// draw the WHOOP-style stepped hypnogram, Classic keeps the per-stage rows. Mirrors Android. (#sleep-chart-style)
-    @AppStorage(SleepChartStyle.storageKey) private var sleepChartStyleRaw = SleepChartStyle.classic.rawValue
+    @AppStorage(SleepChartStyle.storageKey) private var sleepChartStyleRaw = SleepChartStyle.defaultStyle.rawValue
     /// The repo signature the cached `model` was built from. Cheap to compute every render;
     /// when it differs from the current inputs we rebuild the model.
     @State private var modelKey: SleepInputKey?
@@ -147,26 +147,30 @@ struct SleepView: View {
                        // syncing note now own `live` in their own leaves), so a 1 Hz HR tick no longer
                        // re-evaluates this heavy body.
                        onRefresh: { await repo.refresh() },
-                       lazy: true,
-                       topBackground: resolved == nil ? nil : AnyView(sleepNightTopBackground)) {
+                       lazy: true) {
             Group {
                 if let resolved {
                     // Each top-level section fades + rises in sequence on first appear (Reduce-Motion safe).
                     VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
                         if let sleepUndo { sleepUndoBanner(sleepUndo) }
                         SleepFreshnessNote(latestWakeTs: resolved.night.session.endTs)
-                        // Bleed past ScreenScaffold's 16/24 gutters so the hero column is edge-to-edge
-                        // in the upper band; the night scene itself is the fixed topBackground.
-                        // Customize sits at the end of the hero (not floating in a blank band).
-                        restHero(resolved)
-                            .padding(.horizontal, -16)
-                            .padding(.top, -24)
-                            .staggeredAppear(index: 0)
+                        sleepArrangeAffordance
                         // #sleep-layout: the analytical cards render in the user's saved order minus the
-                        // hidden set, below the pinned Rest hero. Reordered via the Arrange sheet.
+                        // hidden set, so Sleep marks leads by default. Reordered via the Arrange sheet.
                         ForEach(Array(sleepVisibleSections.enumerated()), id: \.element) { idx, section in
-                            sleepSectionView(section, resolved).staggeredAppear(index: idx + 1)
+                            sleepSectionView(section, resolved).staggeredAppear(index: idx)
                         }
+                        // The Rest hero is the LAST item, below every card. It carries its own night scene,
+                        // clipped to a card, because the white gauge text needs the dark scene behind it.
+                        restHero(resolved)
+                            .padding(.vertical, NoopMetrics.space3)
+                            .background(
+                                SleepPerformanceNightScene()
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: NoopMetrics.cardRadius, style: .continuous))
+                            .staggeredAppear(index: sleepVisibleSections.count)
                     }
                 } else {
                     emptyState
@@ -455,15 +459,15 @@ struct SleepView: View {
         }
     }
 
-    /// Immersive Rest-world hero: compact Bevel-like hierarchy — centered "Sleep", muted circular
-    /// performance ring, state word, source badge. Night scene lives on ScreenScaffold.topBackground
-    /// (fixed under the status bar); this column only owns the readable content. Presentation-only.
+    /// Rest-world hero: compact Bevel-like hierarchy — centered "Sleep performance", muted circular
+    /// performance ring, state word, source badge. It sits at the bottom of the Sleep tab; the caller
+    /// draws the night scene behind it. This column only owns the readable content. Presentation-only.
     @ViewBuilder
     private func restHero(_ model: SleepModel) -> some View {
         let night = heroNight(model)
         let score = performanceScore(for: night)
         VStack(spacing: 0) {
-            Text("Sleep")
+            Text("Sleep performance")
                 .font(StrandFont.rounded(24, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.96))
                 .shadow(color: .black.opacity(0.35), radius: 5, y: 1)
@@ -512,24 +516,9 @@ struct SleepView: View {
                 tint: StrandPalette.restColor
             )
             .padding(.top, 8)
-
-            // Subtle Customize at the hero foot — functional, not competing with the gauge.
-            sleepArrangeAffordance
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 6)
+            .padding(.bottom, 6)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    /// Fixed night-scene band behind Sleep scroll content — same ScreenScaffold.topBackground pattern
-    /// as Home's sky. Tall enough for safe-area + hero; fades to surfaceBase before the first card.
-    private var sleepNightTopBackground: some View {
-        SleepPerformanceNightScene()
-            .frame(maxWidth: .infinity)
-            .frame(height: 440, alignment: .top)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     /// A short Rest state word for the hero gauge — same banding the synthesis hero uses.

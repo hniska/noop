@@ -25,10 +25,14 @@ final class SleepChartStyleTests: XCTestCase {
         XCTAssertEqual(SleepChartStyle.storageKey, "sleep.chart.style")
     }
 
-    func testResolveIsTolerantAndDefaultsToClassic() {
+    /// Fill is the default: an unset or unknown value draws the stepped filled hypnogram. A saved choice,
+    /// Classic included, is kept. Twin of the Kotlin `SleepChartStyleTest`.
+    func testResolveIsTolerantAndDefaultsToFilled() {
+        XCTAssertEqual(SleepChartStyle.defaultStyle, .filled)
         XCTAssertEqual(SleepChartStyle.resolve("filled"), .filled)
         XCTAssertEqual(SleepChartStyle.resolve("ribbon"), .ribbon)
-        XCTAssertEqual(SleepChartStyle.resolve("nonsense"), .classic)
-        XCTAssertEqual(SleepChartStyle.resolve(""), .classic)
+        XCTAssertEqual(SleepChartStyle.resolve("classic"), .classic)
+        XCTAssertEqual(SleepChartStyle.resolve("nonsense"), .filled)
+        XCTAssertEqual(SleepChartStyle.resolve(""), .filled)
     }
 }
