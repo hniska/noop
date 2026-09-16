@@ -577,6 +577,66 @@ final class IntelligenceEngine: ObservableObject {
         UserDefaults.standard.set(false, forKey: Self.timestampHealPendingKey)
     }
 
+    /// UserDefaults keys for the one-shot #1118 repair gate (below); see `LiveRRDuplicateRepair.Gate`.
+    static let liveRRDupHealFlagKey = "intelligence.rrDupHeal.v1118.done"
+    static let liveRRDupHealRescorePendingKey = "intelligence.rrDupHeal.v1118.rescorePending"
+
+    private static func liveRRDupHealGate() -> LiveRRDuplicateRepair.Gate {
+        LiveRRDuplicateRepair.Gate(
+            done: UserDefaults.standard.bool(forKey: liveRRDupHealFlagKey),
+            rescorePending: UserDefaults.standard.bool(forKey: liveRRDupHealRescorePendingKey))
+    }
+
+    private static func setLiveRRDupHealGate(_ gate: LiveRRDuplicateRepair.Gate) {
+        UserDefaults.standard.set(gate.done, forKey: liveRRDupHealFlagKey)
+        UserDefaults.standard.set(gate.rescorePending, forKey: liveRRDupHealRescorePendingKey)
+    }
+
+    /// One-shot, on-upgrade repair of stored nights where a WHOOP 4.0's live standard-profile R-R was
+    /// banked TWICE (#1118): once from the live flush (phone-arrival `ts`, value read ~5% low) and again,
+    /// minutes later, from the historical offload's correct-`ts`/correct-value copy of the SAME beat. The
+    /// two never collide on the stored primary key, so nightly R-R coverage roughly doubled , enough to
+    /// gate HRV/recovery to null on the affected nights (`HrvAnalyzer.successiveDiffIsTrustworthy`). The
+    /// ingest fix stops NEW data from doubling; this purges the already-stored live duplicates ONCE, then
+    /// rescores so the affected nights recompute cleanly. Idempotent (a clean DB deletes nothing). The
+    /// persisted gate keeps the rescore pending until it has run, also across an app stop after the
+    /// delete. Kotlin twin: `AppViewModel`'s `NoopPrefs.rrDupHealGate`.
+    func runLiveRRDuplicateRepairIfNeeded(historyDays: Int = 4000) async {
+        var gate = Self.liveRRDupHealGate()
+        if LiveRRDuplicateRepair.shouldRepair(gate) {
+            guard let store = await repo.storeHandle() else { return }   // no store yet → retry next launch
+            Self.setLiveRRDupHealGate(LiveRRDuplicateRepair.beginRepair(gate))
+            let result: WhoopStore.LiveRRDuplicateRepairResult
+            do {
+                result = try await store.repairLiveRRDuplicates()
+            } catch {
+                NSLog("IntelligenceEngine: live R-R duplicate repair (#1118) FAILED , \(error); will retry next launch")
+                return
+            }
+            for device in result.perDevice where device.rowsDeleted > 0 {
+                let days = "\(Self.rrRepairDayKey(device.minAffectedTs))..\(Self.rrRepairDayKey(device.maxAffectedTs))"
+                diagnosticSink?(
+                    "rr repair (#1118): device=\(device.deviceId) scanned=\(device.rowsScanned) " +
+                    "deletedLive=\(device.rowsDeleted) minutes=\(device.minutesAffected) days=\(days)", nil)
+            }
+            gate = LiveRRDuplicateRepair.endRepair(gate, didChange: result.didChange)
+            Self.setLiveRRDupHealGate(gate)
+        }
+        guard gate.rescorePending else { return }
+        await analyzeRecent(maxDays: historyDays)
+        // A concurrent tick holding `computing` re-arms a forced pass; keep pending so the next launch
+        // also rescores if this process stops first.
+        guard !computing else { return }
+        Self.setLiveRRDupHealGate(LiveRRDuplicateRepair.rescoreFinished(gate))
+    }
+
+    /// `yyyy-MM-dd` (local) for a unix second, or "?" when absent - used only by the #1118 repair's
+    /// diagnostic line.
+    private static func rrRepairDayKey(_ ts: Int64?) -> String {
+        guard let ts else { return "?" }
+        return WhoopStore.localDayKey(Date(timeIntervalSince1970: TimeInterval(ts)))
+    }
+
     /// Compute on-device scores for each of the last `maxDays` that actually has raw HR data.
     /// Personal baselines (HRV / resting HR) are folded from the imported history, so even the first
     /// live night can be scored against your norm.

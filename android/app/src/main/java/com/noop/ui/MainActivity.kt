@@ -1352,6 +1352,24 @@ object NoopPrefs {
         of(context).edit().putBoolean(KEY_TS_HEAL_PENDING, pending).apply()
     }
 
+    /** The one-shot #1118 live-R-R-duplicate repair gate; see [com.noop.data.LiveRrDuplicateRepair.Gate]. */
+    const val KEY_RR_DUP_HEAL_DONE = "noop.rrDupHeal.v1118.done"
+    const val KEY_RR_DUP_HEAL_RESCORE_PENDING = "noop.rrDupHeal.v1118.rescorePending"
+
+    fun rrDupHealGate(context: Context): com.noop.data.LiveRrDuplicateRepair.Gate =
+        com.noop.data.LiveRrDuplicateRepair.Gate(
+            done = of(context).getBoolean(KEY_RR_DUP_HEAL_DONE, false),
+            rescorePending = of(context).getBoolean(KEY_RR_DUP_HEAL_RESCORE_PENDING, false),
+        )
+
+    // commit(), not apply(): the pending flag must be on disk before the repair deletes rows.
+    fun setRrDupHealGate(context: Context, gate: com.noop.data.LiveRrDuplicateRepair.Gate) {
+        of(context).edit()
+            .putBoolean(KEY_RR_DUP_HEAL_DONE, gate.done)
+            .putBoolean(KEY_RR_DUP_HEAL_RESCORE_PENDING, gate.rescorePending)
+            .commit()
+    }
+
     /** The last strap we bonded to (address + model), persisted so NOOP can reconnect to it directly on
      *  the next launch, e.g. after an APK update restarts the process (#67). On-device only; never sent. */
     const val KEY_LAST_DEVICE_ADDR = "noop.lastDeviceAddress"

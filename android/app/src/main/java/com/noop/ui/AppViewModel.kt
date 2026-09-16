@@ -1070,6 +1070,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     NoopPrefs.setTsHealPending(appContext, false)
                 }
             }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
+            // One-shot on-upgrade #1118 repair: a WHOOP 4.0's live standard-profile R-R was banked TWICE
+            // before the ingest fix (StandardHrMapping.persistsLiveRr) - once from the live flush (phone-
+            // arrival ts, value read ~5% low) and again from the historical offload's correct-ts/correct-
+            // value copy of the SAME beat - roughly doubling nightly R-R coverage and gating HRV/recovery
+            // to null on the affected nights (HrvAnalyzer.successiveDiffIsTrustworthy). Purge the live
+            // duplicate ONCE so a full-history rescore recomputes those nights cleanly. The persisted gate
+            // keeps the rescore pending until it has run, also across an app stop after the delete.
+            runCatching {
+                var gate = NoopPrefs.rrDupHealGate(appContext)
+                if (com.noop.data.LiveRrDuplicateRepair.shouldRepair(gate)) {
+                    NoopPrefs.setRrDupHealGate(appContext, com.noop.data.LiveRrDuplicateRepair.beginRepair(gate))
+                    val dayKey: (Long?) -> String = { ts ->
+                        ts?.let {
+                            java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault())
+                                .toLocalDate().toString()
+                        } ?: "?"
+                    }
+                    val result = repository.repairLiveRrDuplicates()
+                    for (device in result.perDevice) {
+                        if (device.rowsDeleted > 0) {
+                            ble.externalLog(
+                                "rr repair (#1118): device=${device.deviceId} scanned=${device.rowsScanned} " +
+                                    "deletedLive=${device.rowsDeleted} minutes=${device.minutesAffected} " +
+                                    "days=${dayKey(device.minAffectedTs)}..${dayKey(device.maxAffectedTs)}",
+                            )
+                        }
+                    }
+                    gate = com.noop.data.LiveRrDuplicateRepair.endRepair(gate, result.didChange)
+                    NoopPrefs.setRrDupHealGate(appContext, gate)
+                }
+                if (gate.rescorePending) {
+                    IntelligenceEngine.analyzeRecent(
+                        repo = repository,
+                        profile = currentProfile(),
+                        maxDays = IntelligenceEngine.EFFORT_RESCORE_HISTORY_DAYS,
+                        importedDeviceId = deviceId,
+                        maxHROverride = profileStore.hrMaxOverride.takeIf { it > 0 }?.toDouble(),
+                        ownerSource = RegistryDayOwnerSource(noopApp.deviceRegistry),
+                        diag = { line -> ble.externalLog(line) },
+                    )
+                    NoopPrefs.setRrDupHealGate(appContext, com.noop.data.LiveRrDuplicateRepair.rescoreFinished(gate))
+                }
+            }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
             // One-shot on-upgrade Effort rescore (#313): recompute strain from source across the FULL
             // history once, so any deep-history rows an older build left on the 0–21 axis regenerate on
             // the 0–100 axis. Guarded by a persisted flag, so it's a no-op on every subsequent launch.

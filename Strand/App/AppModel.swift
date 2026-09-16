@@ -439,6 +439,11 @@ final class AppModel: ObservableObject {
             // BEFORE the Effort rescore + analyzeRecent loop so both operate on a cleaned DB. Persisted
             // flag → no-op on every subsequent launch; idempotent on a clean DB.
             await self.intelligence.runTimestampHealIfNeeded()
+            // One-shot on-upgrade repair (#1118): purge WHOOP 4.0 live-flush R-R rows the historical
+            // offload duplicated before the ingest fix (StandardHRMapping.persistsLiveRR), then rescore
+            // the affected nights. Persisted flag → no-op on every subsequent launch; idempotent on a
+            // clean DB. No re-pollution watch needed (unlike #547) , new data no longer doubles.
+            await self.intelligence.runLiveRRDuplicateRepairIfNeeded()
             // One-shot on-upgrade Effort rescore (#313): recompute strain from source across the FULL
             // history once, so any deep-history rows an older build left on the 0–21 axis regenerate on
             // the 0–100 axis. Guarded by a persisted flag, so this is a no-op on every subsequent launch.

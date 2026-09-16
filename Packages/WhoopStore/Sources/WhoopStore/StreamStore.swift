@@ -727,6 +727,18 @@ extension WhoopStore {
         }
     }
 
+    /// Write an R-R row with an explicit `seq`, so a test can insert several rows sharing the same
+    /// `(ts, rrMs)` (as a synthetic device's repeated live-flush cadence would) without colliding on the
+    /// primary key. Test-only (#1118).
+    public func insertRrRowForTest(deviceId: String, ts: Int, rrMs: Int, seq: Int) async throws {
+        try syncWrite { db in
+            try db.execute(sql: """
+                INSERT INTO rrInterval (deviceId, ts, rrMs, seq) VALUES (?, ?, ?, ?)
+                ON CONFLICT(deviceId, ts, rrMs, seq) DO NOTHING
+                """, arguments: [deviceId, ts, rrMs, seq])
+        }
+    }
+
     /// The stored `ord` values for one second, in read order. Test-only (#823).
     public func rrOrdValuesForTest(deviceId: String, ts: Int) async throws -> [Int?] {
         try syncRead { db in

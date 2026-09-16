@@ -1251,4 +1251,32 @@ interface WhoopDao : DeviceRegistryDao {
         clearCoachMessages()
         if (rows.isNotEmpty()) insertCoachMessagesRaw(rows)
     }
+
+    // MARK: - #1118 one-time heal: WHOOP 4.0 live-flush R-R the historical offload re-delivered
+    //
+    // Before the ingest fix (StandardHrMapping.persistsLiveRr), a WHOOP 4.0's live standard-profile R-R
+    // was banked twice - once from the live flush (phone-arrival ts, value read ~5% low) and again from
+    // the historical offload's correct-ts/correct-value copy of the SAME beat. The two land on a
+    // different (ts, rrMs), so the natural key never collides and nightly coverage roughly doubles. There
+    // is no column that marks a WHOOP row's ingest path, so [LiveRrDuplicateRepair] classifies rows by
+    // SQLite `rowid` order instead; these queries page a device's rows for it and delete what it chose.
+    // Oura rows (srcChannel NOT NULL) are excluded - they are never scanned or touched.
+
+    /** Every device id with at least one WHOOP (`srcChannel IS NULL`) rrInterval row. */
+    @Query("SELECT DISTINCT deviceId FROM rrInterval WHERE srcChannel IS NULL")
+    suspend fun rrIntervalDeviceIds(): List<String>
+
+    /** One page of a device's WHOOP rrInterval rows in rowid order, for [LiveRrDuplicateRepair]. */
+    data class RrDupScanRow(val rowid: Long, val ts: Long, val rrMs: Int)
+
+    @Query(
+        "SELECT rowid, ts, rrMs FROM rrInterval WHERE deviceId = :deviceId AND srcChannel IS NULL " +
+            "AND rowid > :afterRowid ORDER BY rowid LIMIT :limit"
+    )
+    suspend fun rrDupScanPage(deviceId: String, afterRowid: Long, limit: Int): List<RrDupScanRow>
+
+    /** Delete the rowids [LiveRrDuplicateRepair] classified as live-flush duplicates. The caller chunks
+     *  [rowids] to stay under SQLite's ~999 bound-parameter limit. */
+    @Query("DELETE FROM rrInterval WHERE rowid IN (:rowids)")
+    suspend fun deleteRrByRowid(rowids: List<Long>): Int
 }

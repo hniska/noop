@@ -922,6 +922,70 @@ class WhoopRepository(
         return deleted
     }
 
+    /** Per-device outcome of one #1118 repair pass - one entry per device id [WhoopDao.rrIntervalDeviceIds]
+     *  returned, whether or not it had anything to delete, so the caller can log only the ones that
+     *  changed (a diagnostic may only assert what it attributed - CLAUDE.md). */
+    data class DeviceRrDupRepair(
+        val deviceId: String,
+        val rowsScanned: Int,
+        val rowsDeleted: Int,
+        val minutesAffected: Int,
+        val minAffectedTs: Long?,
+        val maxAffectedTs: Long?,
+    )
+
+    /** Aggregate outcome of [repairLiveRrDuplicates]. [didChange] is true when anything was deleted for
+     *  ANY device - the caller's cue to trigger a single rescore afterward. */
+    data class LiveRrDuplicateRepairResult(val perDevice: List<DeviceRrDupRepair>) {
+        val didChange: Boolean get() = perDevice.any { it.rowsDeleted > 0 }
+    }
+
+    /**
+     * ONE-TIME REPAIR (#1118): purge WHOOP 4.0 live-flush R-R rows the historical offload duplicated,
+     * before the ingest fix stopped banking the live copy (StandardHrMapping.persistsLiveRr). Pages
+     * through each device's WHOOP rows (`srcChannel IS NULL`; Oura rows are never scanned) in rowid
+     * order, bounded to [pageSize] rows in memory at a time via [LiveRrDuplicateRepair.Accumulator],
+     * which classifies live-vs-history across the WHOLE device before anything is deleted. All deletes
+     * for one device run inside a single transaction, chunked to stay under SQLite's bound-parameter
+     * limit; a device whose transaction fails is left untouched for the next attempt. Idempotent: a
+     * re-run finds nothing left to delete. Swift twin: `WhoopStore.repairLiveRRDuplicates`.
+     */
+    suspend fun repairLiveRrDuplicates(pageSize: Int = 50_000): LiveRrDuplicateRepairResult {
+        val perDevice = mutableListOf<DeviceRrDupRepair>()
+        for (deviceId in dao.rrIntervalDeviceIds()) {
+            val acc = LiveRrDuplicateRepair.Accumulator()
+            var afterRowid = 0L
+            var rowsScanned = 0
+            while (true) {
+                val page = dao.rrDupScanPage(deviceId, afterRowid, pageSize)
+                if (page.isEmpty()) break
+                rowsScanned += page.size
+                acc.feed(page.map { LiveRrDuplicateRepair.RrRow(it.rowid, it.ts, it.rrMs) })
+                afterRowid = page.last().rowid
+                if (page.size < pageSize) break
+            }
+            val result = acc.finish()
+            if (result.deletedRowids.isNotEmpty()) {
+                transactor.run {
+                    for (chunk in result.deletedRowids.chunked(900)) {
+                        dao.deleteRrByRowid(chunk)
+                    }
+                }
+            }
+            perDevice.add(
+                DeviceRrDupRepair(
+                    deviceId = deviceId,
+                    rowsScanned = rowsScanned,
+                    rowsDeleted = result.deletedRowids.size,
+                    minutesAffected = result.minutesAffected,
+                    minAffectedTs = result.minAffectedTs,
+                    maxAffectedTs = result.maxAffectedTs,
+                )
+            )
+        }
+        return LiveRrDuplicateRepairResult(perDevice)
+    }
+
     /** Manually ADD a missed sleep session , typically a daytime NAP the detector didn't pick up (#508).
      *  Port of iOS Repository.addManualNap + MetricsCache.insertManualSleepSession.
      *
