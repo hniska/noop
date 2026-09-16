@@ -281,9 +281,17 @@ final class Collector {
 
     /// Buffer one standard Heart-Rate-Measurement reading. No clock correlation needed —
     /// these carry a wall-clock `ts` directly. Auto-flushes ~every 30 readings (~30s).
+    ///
+    /// R-R is buffered only when `StandardHRMapping.persistsLiveRR` says so for `family` (#1118) —
+    /// on a WHOOP 4.0 the historical offload re-delivers the same beats, so the live copy is dropped
+    /// here rather than stored twice. HR and contact are unaffected, and the live UI state
+    /// (`state.setRRIntervals`) has already seen every reading by the time this runs — that call
+    /// happens in the caller (`BLEManager.parseStandardHR`), before `ingestStandardHR`.
     func ingestStandardHR(hr: Int, rr: [Int], contact: StandardHRContact? = nil, at ts: Int) {
         let acceptedHR = (30...220).contains(hr) ? 1 : 0
-        let acceptedRR = rr.filter { (250...3000).contains($0) }
+        let inRangeRR = rr.filter { (250...3000).contains($0) }
+        // Not persisting is not a rejection: `rejectedRRRows` stays "out of range" only.
+        let acceptedRR = StandardHRMapping.persistsLiveRR(family: family) ? inRangeRR : []
         if acceptedHR == 1 { stdHR.append(HRSample(ts: ts, bpm: hr)) }
         stdRR.append(contentsOf: acceptedRR.map { RRInterval(ts: ts, rrMs: $0) })
         // Only the CHANGES. Advanced here rather than at flush because the event travels in the buffer
@@ -297,7 +305,7 @@ final class Collector {
         log?(LivePersistTrace.standardHRHostReceivedLine(
             hostUnixSeconds: ts,
             acceptedHRRows: acceptedHR, acceptedRRRows: acceptedRR.count,
-            rejectedHRRows: 1 - acceptedHR, rejectedRRRows: rr.count - acceptedRR.count,
+            rejectedHRRows: 1 - acceptedHR, rejectedRRRows: rr.count - inRangeRR.count,
             pendingHRRows: stdHR.count, pendingRRRows: stdRR.count))
         if stdHR.count + stdRR.count + stdContact.count >= 30 {
             Task { @MainActor in await self.flushStandardHR(reason: .cadence) }

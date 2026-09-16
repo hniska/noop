@@ -9833,11 +9833,19 @@ class WhoopBleClient(
     /**
      * Buffer one standard 0x2A37 reading (carries a wall-clock ts directly, no clock ref needed).
      * Auto-flushes ~every 30 readings. Port of `Collector.ingestStandardHR`.
+     *
+     * R-R is buffered only when [StandardHrMapping.persistsLiveRr] says so for [connectedFamily]
+     * (#1118) — on a WHOOP 4.0 the historical offload re-delivers the same beats, so the live copy is
+     * dropped here rather than stored twice. HR and contact are unaffected, and the live UI state
+     * (`_state.update { it.withRRIntervals(rr) }`) has already seen every reading by the time this
+     * runs — that call happens in the caller, before `ingestStandardHr`.
      */
     private fun ingestStandardHr(hr: Int, rr: List<Int>, contact: StandardHrContact, ts: Long) {
         val shouldFlush = synchronized(collectorLock) {
             if (hr in 30..220) stdHr.add(HrRow(ts, hr))
-            for (r in rr) if (r in 250..3000) stdRr.add(RrRow(ts, r))
+            if (StandardHrMapping.persistsLiveRr(connectedFamily)) {
+                for (r in rr) if (r in 250..3000) stdRr.add(RrRow(ts, r))
+            }
             stdContact.add(StandardHrMapping.contactEvent(ts, contact))
             standardHrBufferReachedFlushThreshold(stdHr.size, stdRr.size, stdContact.size)
         }

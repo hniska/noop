@@ -1,5 +1,6 @@
 package com.noop.data
 
+import com.noop.protocol.DeviceFamily
 import com.noop.protocol.StandardHrContact
 import org.json.JSONException
 import org.junit.Assert.assertEquals
@@ -90,5 +91,25 @@ class StandardHrMappingTest {
         // ...and an unchanged repeat does not.
         assertFalse(StandardHrMapping.shouldRecordContact(
             StandardHrContact.SUPPORTED_DETECTED, StandardHrContact.SUPPORTED_DETECTED))
+    }
+
+    /**
+     * #1118: WHOOP 4.0's live standard-profile R-R is the beat the historical offload re-delivers a
+     * few minutes later with a correct ts/value — the live copy lands on a different (deviceId, ts,
+     * rrMs, seq) key so the two never collide, doubling stored R-R coverage and gating nightly HRV to
+     * null (`HrvAnalyzer.successiveDiffIsTrustworthy`). Only WHOOP4 stops persisting the live copy;
+     * every other family (including any added later) defaults to persisting, asserted by iterating
+     * [DeviceFamily.entries] rather than naming values so a new family is covered automatically.
+     */
+    @Test
+    fun `only WHOOP4 stops persisting live standard-profile R-R`() {
+        for (family in DeviceFamily.entries) {
+            val expected = family != DeviceFamily.WHOOP4
+            assertEquals(
+                "persistsLiveRr($family)",
+                expected,
+                StandardHrMapping.persistsLiveRr(family),
+            )
+        }
     }
 }

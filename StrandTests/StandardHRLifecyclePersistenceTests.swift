@@ -31,6 +31,7 @@ final class StandardHRLifecyclePersistenceTests: XCTestCase {
             log: { lines.append($0) },
             now: { 1_750_000_000 }
         )
+        collector.family = .whoop5
         let manager = BLEManager(state: LiveState(), collector: collector)
 
         // Three accepted rows are intentionally below the 30-row cadence threshold. The invalid values
@@ -50,6 +51,31 @@ final class StandardHRLifecyclePersistenceTests: XCTestCase {
         XCTAssertTrue(lines.contains(
             "standard-hr transport flush-succeeded reason=background"
                 + " offeredHRRows=1 offeredRRRows=2 insertedHRRows=0 insertedRRRows=1"
+        ))
+    }
+
+    // #1118: history re-delivers WHOOP 4.0 beats, so live R-R is not stored and not counted as rejected.
+    func testWhoop4LifecycleFlushPersistsHRButNotLiveRR() async {
+        let store = CountingStore()
+        var lines: [String] = []
+        let collector = Collector(
+            store: store,
+            deviceId: "test-strap",
+            log: { lines.append($0) },
+            now: { 1_750_000_000 }
+        )
+        collector.family = .whoop4
+        let manager = BLEManager(state: LiveState(), collector: collector)
+
+        collector.ingestStandardHR(hr: 72, rr: [800, 100, 900], at: 1_750_000_000)
+        await manager.flushStandardHRForLifecycle(reason: .background)
+
+        XCTAssertEqual(store.offeredHRRows, 1)
+        XCTAssertEqual(store.offeredRRRows, 0)
+        XCTAssertTrue(lines.contains(
+            "standard-hr transport host-received hostUnixSec=1750000000"
+                + " acceptedHRRows=1 acceptedRRRows=0 rejectedHRRows=0 rejectedRRRows=1"
+                + " pendingHRRows=1 pendingRRRows=0"
         ))
     }
 }

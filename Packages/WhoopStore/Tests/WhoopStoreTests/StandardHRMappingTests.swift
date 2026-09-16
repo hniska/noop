@@ -111,4 +111,21 @@ final class StandardHRMappingTests: XCTestCase {
         XCTAssertFalse(StandardHRMapping.shouldRecordContact(previous: .supportedDetected,
                                                              current: .supportedDetected))
     }
+
+    /// #1118: WHOOP 4.0's live standard-profile R-R is the beat the historical offload re-delivers a
+    /// few minutes later with a correct ts/value — the live copy lands on a different
+    /// (deviceId, ts, rrMs, seq) key so the two never collide, doubling stored R-R coverage and gating
+    /// nightly HRV to null. Only `.whoop4` stops persisting the live copy; every other family
+    /// (including any added later) defaults to persisting, asserted by iterating `DeviceFamily.allCases`
+    /// rather than naming cases so a new family is covered automatically. Kotlin twin: "only WHOOP4
+    /// stops persisting live standard-profile R-R".
+    func testOnlyWhoop4StopsPersistingLiveStandardProfileRR() {
+        for family in DeviceFamily.allCases {
+            XCTAssertEqual(
+                StandardHRMapping.persistsLiveRR(family: family),
+                family != .whoop4,
+                "persistsLiveRR(\(family))"
+            )
+        }
+    }
 }

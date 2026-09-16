@@ -15,6 +15,18 @@ public enum StandardHRMapping {
     /// established durable stream for additive decoded signals, so this needs no schema migration.
     public static let contactEventKind = "STANDARD_HR_CONTACT"
 
+    /// Should the live standard-profile (0x2A37) R-R stream be PERSISTED for this family (#1118)?
+    ///
+    /// On a WHOOP 4.0, the historical offload re-delivers the same beats a few minutes later with a
+    /// correct ts and value; the live copy lands at the phone's arrival second with a value read ~5%
+    /// low, so it never collides with the history row on the (deviceId, ts, rrMs, seq) key. Storing
+    /// both roughly doubles nightly R-R coverage, which trips `HrvAnalyzer.successiveDiffIsTrustworthy`
+    /// and gates HRV to null on affected nights. WHOOP 5/MG's history R-R is a separate open question
+    /// (#1505), so only `.whoop4` stops persisting the live copy here; live HR and contact are
+    /// unaffected, and the live UI state (`state.setRRIntervals`) still sees every reading either way.
+    /// Twin of Kotlin `StandardHrMapping.persistsLiveRr`.
+    public static func persistsLiveRR(family: DeviceFamily) -> Bool { family != .whoop4 }
+
     /// Should this reading record a contact event, given the last one recorded?
     ///
     /// Contact is a STATE, not a measurement: it changes when the strap goes on or comes off, a handful

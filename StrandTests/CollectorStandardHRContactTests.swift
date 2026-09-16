@@ -34,6 +34,7 @@ final class CollectorStandardHRContactTests: XCTestCase {
     func testContactOnlyBatchAutoFlushesAtThreshold() async {
         let store = CaptureStore()
         let collector = Collector(store: store, deviceId: "whoop-5")
+        collector.family = .whoop5
 
         var contact = StandardHRContact.supportedNotDetected
         for ts in 1_750_000_000..<1_750_000_030 {
@@ -55,6 +56,7 @@ final class CollectorStandardHRContactTests: XCTestCase {
     func testARunOfIdenticalReadingsRecordsOnlyTheFirst() async {
         let store = CaptureStore()
         let collector = Collector(store: store, deviceId: "whoop-5")
+        collector.family = .whoop5
 
         for ts in 1_750_000_000..<1_750_000_030 {
             collector.ingestStandardHR(hr: 0, rr: [], contact: .supportedNotDetected, at: ts)
@@ -71,6 +73,7 @@ final class CollectorStandardHRContactTests: XCTestCase {
     func testWhoopStandardHRCollectorPersistsParsedContact() async {
         let store = CaptureStore()
         let collector = Collector(store: store, deviceId: "whoop-5")
+        collector.family = .whoop5
 
         collector.ingestStandardHR(
             hr: 72, rr: [1_000], contact: .supportedNotDetected, at: 1_750_000_000
@@ -91,6 +94,7 @@ final class CollectorStandardHRContactTests: XCTestCase {
         let store = CaptureStore()
         store.failNextInsert = true
         let collector = Collector(store: store, deviceId: "whoop-5")
+        collector.family = .whoop5
 
         collector.ingestStandardHR(
             hr: 73, rr: [], contact: .supportedDetected, at: 1_750_000_001
