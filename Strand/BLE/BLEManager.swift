@@ -4991,6 +4991,28 @@ public final class BLEManager: NSObject, ObservableObject {
             // Prefix only. `serialId` embeds the full serial, which must never reach a shareable log.
             self.log("Adopted stable serial identity (serialPrefix=\(WhoopSerialIdentity.logSafe(serial: self.adoptableSerial))) - history re-pointed off the transient pairing id (#1303)")
             self.onSerialIdentityAdopted?(serialId)
+            // #1303 heal follow-up: work already in flight when the adopt above committed (an analysis
+            // pass — up to ~60 s — or an offload chunk being persisted) can still hold the OLD id and
+            // write under it AFTER the re-key, stranding those rows under an id the registry no longer
+            // knows. Re-run the heal once such work has had time to finish; the launch-time heal
+            // (AppModel) also covers this, but only on the NEXT app start.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 120_000_000_000) // 120 s
+                guard let self, let rs = self.registryStore else { return }
+                guard let merges = try? rs.healOrphanedWhoopIds(), !merges.isEmpty else { return }
+                self.logOrphanHeal(merges)
+            }
+        }
+    }
+
+    /// One always-on log line per #1303 heal merge. Never logs a full serial or full id — only the
+    /// `logSafe`-redacted prefix of the part after `whoop-`, same rule the adoption log line above follows.
+    private func logOrphanHeal(_ merges: [OrphanHeal.Merge]) {
+        let whoopPrefix = "\(WhoopSerialIdentity.idPrefix)-" // "whoop-"
+        for merge in merges {
+            let serialPart = merge.from.hasPrefix(whoopPrefix) ? String(merge.from.dropFirst(whoopPrefix.count)) : merge.from
+            let prefix = WhoopSerialIdentity.logSafe(serial: serialPart)
+            self.log("identity heal (#1303): merged stranded rows of a previous WHOOP id (\(prefix)) into the active strap")
         }
     }
 

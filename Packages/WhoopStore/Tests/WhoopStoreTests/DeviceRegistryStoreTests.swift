@@ -180,6 +180,84 @@ final class DeviceRegistryStoreTests: XCTestCase {
                       "deviceId-keyed tables missing from deviceScopedTables (deleteAllData would skip them): \(uncovered)")
     }
 
+    // MARK: #1303 heal — DeviceRegistryStore.healOrphanedWhoopIds runner
+
+    private func count(_ dbq: DatabaseQueue, _ table: String, _ deviceId: String) throws -> Int {
+        try dbq.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM \(table) WHERE deviceId = ?",
+                                        arguments: [deviceId]) ?? 0 }
+    }
+
+    /// Seeds the phone-shaped case: an old (stranded) id and its `-noop` computed sibling holding a mix
+    /// of clashing and unique rows across sleepSession/dailyMetric (duplicate-key clash), workout (a
+    /// unique row) and scoreInputProvenance (bare-id rows), alongside the active WHOOP's own rows.
+    func testHealOrphanedWhoopIdsMergesStrandedRowsAndIsIdempotent() throws {
+        let dbq = try makeDB()
+        let store = DeviceRegistryStore(dbQueue: dbq)
+        try dbq.write { db in
+            try db.execute(sql: "UPDATE pairedDevice SET status = 'archived' WHERE id = 'my-whoop'")
+        }
+        try store.add(PairedDevice(id: "whoop-4C0002505", brand: "WHOOP", model: "WHOOP 5.0",
+                                   sourceKind: .liveBLE, capabilities: [.hr, .hrv, .sleep], status: .active,
+                                   addedAt: 2, lastSeenAt: 2))
+        try dbq.write { db in
+            // Duplicate sleepSession/dailyMetric keys under both the stranded and active computed id
+            // (the same night double-scored under each) plus one day unique to the stranded id.
+            try db.execute(sql: "INSERT INTO sleepSession (deviceId, startTs, endTs) VALUES ('whoop-5AG0668542-noop', 1, 2)")
+            try db.execute(sql: "INSERT INTO sleepSession (deviceId, startTs, endTs) VALUES ('whoop-5AG0668542-noop', 3, 4)")
+            try db.execute(sql: "INSERT INTO sleepSession (deviceId, startTs, endTs) VALUES ('whoop-4C0002505-noop', 1, 2)")
+            try db.execute(sql: "INSERT INTO dailyMetric (deviceId, day) VALUES ('whoop-5AG0668542-noop', '2026-09-01')")
+            try db.execute(sql: "INSERT INTO dailyMetric (deviceId, day) VALUES ('whoop-5AG0668542-noop', '2026-09-02')")
+            try db.execute(sql: "INSERT INTO dailyMetric (deviceId, day) VALUES ('whoop-4C0002505-noop', '2026-09-01')")
+            // A workout detected only under the stranded id.
+            try db.execute(sql: """
+                INSERT INTO workout (deviceId, startTs, endTs, sport, source) VALUES
+                ('whoop-5AG0668542-noop', 100, 200, 'run', 'detected')
+                """)
+            // scoreInputProvenance stranded under the bare (non-computed) old id.
+            try db.execute(sql: """
+                INSERT INTO scoreInputProvenance (deviceId, day, key, sourceId) VALUES
+                ('whoop-5AG0668542', '2026-09-01', 'recovery', 'whoop-5AG0668542')
+                """)
+        }
+
+        let merges = try store.healOrphanedWhoopIds()
+
+        XCTAssertEqual(merges, [OrphanHeal.Merge(from: "whoop-5AG0668542", to: "whoop-4C0002505")])
+        // Nothing left under either shape of the stranded id.
+        XCTAssertEqual(try count(dbq, "sleepSession", "whoop-5AG0668542-noop"), 0)
+        XCTAssertEqual(try count(dbq, "dailyMetric", "whoop-5AG0668542-noop"), 0)
+        XCTAssertEqual(try count(dbq, "workout", "whoop-5AG0668542-noop"), 0)
+        XCTAssertEqual(try count(dbq, "scoreInputProvenance", "whoop-5AG0668542"), 0)
+        // Active rows unchanged where a key already existed there (canonical wins the clash) — the
+        // unique day and workout still moved across.
+        XCTAssertEqual(try count(dbq, "sleepSession", "whoop-4C0002505-noop"), 2)
+        XCTAssertEqual(try count(dbq, "dailyMetric", "whoop-4C0002505-noop"), 2)
+        XCTAssertEqual(try count(dbq, "workout", "whoop-4C0002505-noop"), 1)
+        XCTAssertEqual(try count(dbq, "scoreInputProvenance", "whoop-4C0002505"), 1)
+
+        // Second run is a no-op: nothing is left under the stranded id any more.
+        XCTAssertEqual(try store.healOrphanedWhoopIds(), [])
+    }
+
+    /// Multi-WHOOP installs are ambiguous — the heal must not guess which pairing owns a stranded id.
+    func testHealOrphanedWhoopIdsEmitsNothingForAmbiguousMultiWhoop() throws {
+        let dbq = try makeDB()
+        let store = DeviceRegistryStore(dbQueue: dbq)
+        try dbq.write { db in
+            try db.execute(sql: "UPDATE pairedDevice SET status = 'archived' WHERE id = 'my-whoop'")
+        }
+        try store.add(PairedDevice(id: "whoop-active-1", brand: "WHOOP", model: "WHOOP 5.0", sourceKind: .liveBLE,
+                                   capabilities: [.hr], status: .active, addedAt: 1, lastSeenAt: 1))
+        try store.add(PairedDevice(id: "whoop-paired-1", brand: "WHOOP", model: "WHOOP 4.0", sourceKind: .liveBLE,
+                                   capabilities: [.hr], status: .paired, addedAt: 2, lastSeenAt: 2))
+        try dbq.write { db in
+            try db.execute(sql: "INSERT INTO hrSample (deviceId, ts, bpm) VALUES ('whoop-orphan-id', 1, 50)")
+        }
+
+        XCTAssertEqual(try store.healOrphanedWhoopIds(), [])
+        XCTAssertEqual(try count(dbq, "hrSample", "whoop-orphan-id"), 1) // left untouched
+    }
+
     func testDayOwnershipUpsertAndRead() throws {
         let store = DeviceRegistryStore(dbQueue: try makeDB())
         try store.setDayOwner(day: "2026-06-15", deviceId: "my-whoop", locked: true)

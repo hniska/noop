@@ -104,6 +104,35 @@ class DeviceRegistry(
         }
     }
 
+    /**
+     * #1303 heal: finish an interrupted serial adoption. Work already in flight when an adoption commits
+     * (an analysis/re-score pass that takes ~60 s, an offload chunk being persisted) can still hold the
+     * OLD id and write under it AFTER the re-key, stranding those rows under an id with no registry row.
+     * Collects the deviceIds actually present across the device-scoped tables, plans merges via the pure
+     * [OrphanHeal.plan], and re-keys each — the base id and its `-noop` computed sibling — in one
+     * transaction, reusing the same [reKeyDeviceScopedRows] fan-out [adoptSerialIdentity] uses.
+     *
+     * No-op (returns an empty list) when there is nothing to heal — cheap on every launch. Safe to call
+     * again after an adoption once any work still in flight under the pre-adoption id can have finished.
+     * Twin of the Swift `DeviceRegistryStore.healOrphanedWhoopIds`.
+     */
+    suspend fun healOrphanedWhoopIds(): List<OrphanHeal.Merge> {
+        val dataIds = dao.allDeviceScopedDeviceIds().toSet()
+        val registry = dao.pairedDevices().map { OrphanHeal.RegistryEntry(it.id, it.status) }
+        val merges = OrphanHeal.plan(dataIds, registry)
+        if (merges.isEmpty()) return merges
+        transactor.run {
+            for (merge in merges) {
+                reKeyDeviceScopedRows(merge.from, merge.to)
+                reKeyDeviceScopedRows(merge.from + COMPUTED_SUFFIX, merge.to + COMPUTED_SUFFIX)
+                // The orphan has no pairedDevice row by definition; drop any leftover `device` provenance
+                // row too, matching adoptSerialIdentity's own cleanup.
+                dao.deleteDeviceRow(merge.from)
+            }
+        }
+        return merges
+    }
+
     /** Stamp a device as seen right now — a real connect or disconnect, not every inbound packet, which
      *  would be a write per second for no more truth. Twin of Swift `DeviceRegistry.touchLastSeen`. (#1527) */
     suspend fun touchLastSeen(id: String, now: Long = System.currentTimeMillis() / 1000) =
@@ -142,6 +171,11 @@ class DeviceRegistry(
         dao.reKeyLiveSessions(from, to); dao.deleteLiveSessionsFor(from)
         dao.reKeyDismissedWorkouts(from, to); dao.deleteDismissedWorkoutsFor(from)
         dao.reKeyDismissedSleeps(from, to); dao.deleteDismissedSleepsFor(from)
+        // #1303 heal audit: this table is device-scoped exactly like every one above (the Swift twin
+        // already carried it) but was missing from this fan-out, so an adoption stranded its rows under
+        // the pre-adoption id. Scoped delete only (not the OR-sourceId variant deleteDeviceData uses) —
+        // see deleteScoreInputProvenanceByDeviceId.
+        dao.reKeyScoreInputProvenance(from, to); dao.deleteScoreInputProvenanceByDeviceId(from)
     }
 
     /** Archive a device — keeps its row and samples (invariant I4). */

@@ -448,6 +448,12 @@ final class AppModel: ObservableObject {
             // history once, so any deep-history rows an older build left on the 0–21 axis regenerate on
             // the 0–100 axis. Guarded by a persisted flag, so this is a no-op on every subsequent launch.
             await self.intelligence.runEffortRescoreIfNeeded()
+            // #1303 heal: finish any WHOOP serial adoption an earlier run left half-done. Work in flight
+            // when an adoption committed (an analysis pass, an offload chunk) can still hold the OLD id
+            // and write under it AFTER the re-key, stranding those rows under an id with no registry row.
+            // Not a one-shot gate — it must also heal future races, and it is cheap (a handful of SELECTs)
+            // when there is nothing to do — so it runs on EVERY launch, not just once on upgrade.
+            await self.healOrphanedWhoopIdsIfNeeded()
             while !Task.isCancelled {
                 // #547 RE-POLLUTION: a sync since the last tick may have armed a re-heal (its ingest gate
                 // dropped bad-clock records). `runTimestampHealIfNeeded` honours the pending flag even after
@@ -536,6 +542,26 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(current, forKey: "noop.lastSeenVersion")
         } catch {
             // insert failed — leave last-seen so the transition is retried next launch
+        }
+    }
+
+    /// #1303 heal: finish an interrupted WHOOP serial adoption. See `DeviceRegistryStore.healOrphanedWhoopIds`
+    /// for the merge rules. Cheap and idempotent — safe to call on every launch and again after an adoption.
+    private func healOrphanedWhoopIdsIfNeeded() async {
+        guard let store = await repo.storeHandle() else { return }
+        let registryStore = DeviceRegistryStore(dbQueue: store.registryWriter)
+        guard let merges = try? registryStore.healOrphanedWhoopIds() else { return }
+        logOrphanHeal(merges)
+    }
+
+    /// One always-on log line per #1303 heal merge. Never logs a full serial or full id — only the
+    /// `logSafe`-redacted prefix of the part after `whoop-`, same rule the adoption log line follows.
+    private func logOrphanHeal(_ merges: [OrphanHeal.Merge]) {
+        let whoopPrefix = "\(WhoopSerialIdentity.idPrefix)-" // "whoop-"
+        for merge in merges {
+            let serialPart = merge.from.hasPrefix(whoopPrefix) ? String(merge.from.dropFirst(whoopPrefix.count)) : merge.from
+            let prefix = WhoopSerialIdentity.logSafe(serial: serialPart)
+            live.append(log: "identity heal (#1303): merged stranded rows of a previous WHOOP id (\(prefix)) into the active strap")
         }
     }
 

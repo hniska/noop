@@ -101,6 +101,13 @@ interface DeviceRegistryDao {
     @Query("DELETE FROM dayOwnership WHERE deviceId = :deviceId") suspend fun deleteDayOwnershipFor(deviceId: String)
     @Query("DELETE FROM scoreInputProvenance WHERE deviceId = :deviceId OR sourceId = :deviceId")
     suspend fun deleteScoreInputProvenanceFor(deviceId: String)
+
+    /** Narrower than [deleteScoreInputProvenanceFor]: `deviceId` only, not `sourceId` too. Used by the
+     *  re-key fan-out below, which must clear only the STRAGGLER rows a re-key left behind under `from` —
+     *  not every row anywhere that merely CITES `from` as a source, which would reach into other devices'
+     *  provenance. Twin of the Swift store's generic `DELETE FROM scoreInputProvenance WHERE deviceId = ?`. */
+    @Query("DELETE FROM scoreInputProvenance WHERE deviceId = :deviceId")
+    suspend fun deleteScoreInputProvenanceByDeviceId(deviceId: String)
     // Added (audit finding): device-keyed tables the delete set previously missed, so "delete all data"
     // left raw band sleep-state (sleepStateSample), user-entered lab/blood markers (labMarker), live
     // coaching sessions (liveSession) and dismissed workout/sleep markers behind — a privacy defect for a
@@ -141,6 +148,46 @@ interface DeviceRegistryDao {
     @Query("UPDATE OR IGNORE liveSession SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyLiveSessions(from: String, to: String)
     @Query("UPDATE OR IGNORE dismissedWorkout SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyDismissedWorkouts(from: String, to: String)
     @Query("UPDATE OR IGNORE dismissedSleep SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyDismissedSleeps(from: String, to: String)
+    // #1303 heal audit: scoreInputProvenance is device-scoped like every table above but was missing from
+    // this fan-out, so an adoption left its rows stranded under the pre-adoption id (Swift's twin already
+    // covered it). See [deleteScoreInputProvenanceByDeviceId] for why this doesn't reuse the OR-sourceId delete.
+    @Query("UPDATE OR IGNORE scoreInputProvenance SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyScoreInputProvenance(from: String, to: String)
+
+    /** #1303 heal: every deviceId present across the device-scoped tables, in one query (Room has no
+     *  dynamic table names, so this is spelled as a literal UNION — UNION already de-duplicates). Feeds
+     *  [OrphanHeal.plan]'s `dataDeviceIds`. Kept in sync with [reKeyDeviceScopedRows]'s table set; a table
+     *  missing here just means a stranded id under it is invisible to the heal, not a crash. */
+    @Query(
+        """
+        SELECT deviceId FROM hrSample
+        UNION SELECT deviceId FROM rrInterval
+        UNION SELECT deviceId FROM spo2Sample
+        UNION SELECT deviceId FROM skinTempSample
+        UNION SELECT deviceId FROM respSample
+        UNION SELECT deviceId FROM gravitySample
+        UNION SELECT deviceId FROM stepSample
+        UNION SELECT deviceId FROM ppgHrSample
+        UNION SELECT deviceId FROM ppgWaveformSample
+        UNION SELECT deviceId FROM v18AuxSample
+        UNION SELECT deviceId FROM event
+        UNION SELECT deviceId FROM battery
+        UNION SELECT deviceId FROM dailyMetric
+        UNION SELECT deviceId FROM sleepSession
+        UNION SELECT deviceId FROM journal
+        UNION SELECT deviceId FROM workout
+        UNION SELECT deviceId FROM appleDaily
+        UNION SELECT deviceId FROM appleStepHour
+        UNION SELECT deviceId FROM metricSeries
+        UNION SELECT deviceId FROM dayOwnership
+        UNION SELECT deviceId FROM scoreInputProvenance
+        UNION SELECT deviceId FROM sleepStateSample
+        UNION SELECT deviceId FROM labMarker
+        UNION SELECT deviceId FROM liveSession
+        UNION SELECT deviceId FROM dismissedWorkout
+        UNION SELECT deviceId FROM dismissedSleep
+        """,
+    )
+    suspend fun allDeviceScopedDeviceIds(): List<String>
 
     /** The registry row for [id], or null. (#771 adopt-serial needs the active row's fields to clone/carry.) */
     @Query("SELECT * FROM pairedDevice WHERE id = :id")

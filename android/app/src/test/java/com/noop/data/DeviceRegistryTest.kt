@@ -100,10 +100,19 @@ class DeviceRegistryTest {
         override suspend fun deleteV18AuxFor(deviceId: String) { deletedTables += "v18AuxSample" to deviceId }
         override suspend fun deleteEventsFor(deviceId: String) { deletedTables += "event" to deviceId }
         override suspend fun deleteBatteryFor(deviceId: String) { deletedTables += "battery" to deviceId }
-        override suspend fun deleteDailyMetricsFor(deviceId: String) { deletedTables += "dailyMetric" to deviceId }
-        override suspend fun deleteSleepSessionsFor(deviceId: String) { deletedTables += "sleepSession" to deviceId }
+        override suspend fun deleteDailyMetricsFor(deviceId: String) {
+            deletedTables += "dailyMetric" to deviceId
+            dailyMetrics.remove(deviceId)
+        }
+        override suspend fun deleteSleepSessionsFor(deviceId: String) {
+            deletedTables += "sleepSession" to deviceId
+            sleepSessions.remove(deviceId)
+        }
         override suspend fun deleteJournalFor(deviceId: String) { deletedTables += "journal" to deviceId }
-        override suspend fun deleteWorkoutsFor(deviceId: String) { deletedTables += "workout" to deviceId }
+        override suspend fun deleteWorkoutsFor(deviceId: String) {
+            deletedTables += "workout" to deviceId
+            workouts.remove(deviceId)
+        }
         override suspend fun deleteAppleDailyFor(deviceId: String) { deletedTables += "appleDaily" to deviceId }
         override suspend fun deleteAppleStepHoursFor(deviceId: String) { deletedTables += "appleStepHour" to deviceId }
         override suspend fun deleteMetricSeriesFor(deviceId: String) { deletedTables += "metricSeries" to deviceId }
@@ -119,44 +128,83 @@ class DeviceRegistryTest {
         override suspend fun deleteLiveSessionsFor(deviceId: String) { deletedTables += "liveSession" to deviceId }
         override suspend fun deleteDismissedWorkoutsFor(deviceId: String) { deletedTables += "dismissedWorkout" to deviceId }
         override suspend fun deleteDismissedSleepsFor(deviceId: String) { deletedTables += "dismissedSleep" to deviceId }
+        override suspend fun deleteScoreInputProvenanceByDeviceId(deviceId: String) {
+            deletedTables += "scoreInputProvenance" to deviceId
+            scoreInputProvenanceRows.remove(deviceId)
+        }
 
-        // #771 adopt-serial re-key: sample-table re-keys are unmodelled here (no per-table storage in
-        // this fake), same as the delete*For no-ops above for those tables. dayOwnership IS modelled
-        // ([owners]), so its re-key actually mutates state, mirroring `UPDATE OR IGNORE ... WHERE
-        // deviceId = :from` (no PK clash possible since `day`, not `deviceId`, is the row's key).
-        override suspend fun reKeyHr(from: String, to: String) {}
-        override suspend fun reKeyRr(from: String, to: String) {}
-        override suspend fun reKeySpo2(from: String, to: String) {}
-        override suspend fun reKeySkinTemp(from: String, to: String) {}
-        override suspend fun reKeyResp(from: String, to: String) {}
-        override suspend fun reKeyGravity(from: String, to: String) {}
-        override suspend fun reKeySteps(from: String, to: String) {}
-        override suspend fun reKeyPpgHr(from: String, to: String) {}
-        override suspend fun reKeyPpgWaveform(from: String, to: String) {}
-        override suspend fun reKeyV18Aux(from: String, to: String) {}
-        override suspend fun reKeyEvents(from: String, to: String) {}
-        override suspend fun reKeyBattery(from: String, to: String) {}
-        override suspend fun reKeyDailyMetrics(from: String, to: String) {}
-        override suspend fun reKeySleepSessions(from: String, to: String) {}
-        override suspend fun reKeyJournal(from: String, to: String) {}
-        override suspend fun reKeyWorkouts(from: String, to: String) {}
-        override suspend fun reKeyAppleDaily(from: String, to: String) {}
-        override suspend fun reKeyAppleStepHour(from: String, to: String) {}
-        override suspend fun reKeyMetricSeries(from: String, to: String) {}
+        // #1303 heal: every reKey* call is RECORDED here (table, from), mirroring how [deletedTables]
+        // records every delete*For call — this is what the reflection completeness guard test below
+        // checks against the DAO's own `reKey*` method surface. A handful of tables (sleepSession,
+        // dailyMetric, workout, scoreInputProvenance) are also given real UPDATE-OR-IGNORE-then-DELETE
+        // semantics via [reKeySet]/[deleteSet] so the healOrphanedWhoopIds tests can assert actual row
+        // movement, not just that a call happened; the rest stay call-recording no-ops, exactly as the
+        // delete*For no-ops above do for those same tables.
+        val reKeyedTables = mutableListOf<Pair<String, String>>() // (table, from), in call order
+        val deletedDeviceRows = mutableListOf<String>()
+        val sleepSessions = mutableMapOf<String, MutableSet<String>>() // deviceId -> row keys
+        val dailyMetrics = mutableMapOf<String, MutableSet<String>>()
+        val workouts = mutableMapOf<String, MutableSet<String>>()
+        val scoreInputProvenanceRows = mutableMapOf<String, MutableSet<String>>()
+        var deviceScopedIds: Set<String> = emptySet() // feeds allDeviceScopedDeviceIds()
+
+        /** UPDATE OR IGNORE semantics over a (deviceId -> row-key set) model: a row key already present
+         *  under [to] (the PK clash) simply never moves — [to]'s copy wins, matching the real SQL. */
+        private fun reKeySet(store: MutableMap<String, MutableSet<String>>, from: String, to: String) {
+            val fromKeys = store[from] ?: return
+            store.getOrPut(to) { mutableSetOf() }.addAll(fromKeys)
+        }
+        private fun deleteSet(store: MutableMap<String, MutableSet<String>>, from: String) { store.remove(from) }
+
+        override suspend fun reKeyHr(from: String, to: String) { reKeyedTables += "hrSample" to from }
+        override suspend fun reKeyRr(from: String, to: String) { reKeyedTables += "rrInterval" to from }
+        override suspend fun reKeySpo2(from: String, to: String) { reKeyedTables += "spo2Sample" to from }
+        override suspend fun reKeySkinTemp(from: String, to: String) { reKeyedTables += "skinTempSample" to from }
+        override suspend fun reKeyResp(from: String, to: String) { reKeyedTables += "respSample" to from }
+        override suspend fun reKeyGravity(from: String, to: String) { reKeyedTables += "gravitySample" to from }
+        override suspend fun reKeySteps(from: String, to: String) { reKeyedTables += "stepSample" to from }
+        override suspend fun reKeyPpgHr(from: String, to: String) { reKeyedTables += "ppgHrSample" to from }
+        override suspend fun reKeyPpgWaveform(from: String, to: String) { reKeyedTables += "ppgWaveformSample" to from }
+        override suspend fun reKeyV18Aux(from: String, to: String) { reKeyedTables += "v18AuxSample" to from }
+        override suspend fun reKeyEvents(from: String, to: String) { reKeyedTables += "event" to from }
+        override suspend fun reKeyBattery(from: String, to: String) { reKeyedTables += "battery" to from }
+        override suspend fun reKeyDailyMetrics(from: String, to: String) {
+            reKeyedTables += "dailyMetric" to from
+            reKeySet(dailyMetrics, from, to)
+        }
+        override suspend fun reKeySleepSessions(from: String, to: String) {
+            reKeyedTables += "sleepSession" to from
+            reKeySet(sleepSessions, from, to)
+        }
+        override suspend fun reKeyJournal(from: String, to: String) { reKeyedTables += "journal" to from }
+        override suspend fun reKeyWorkouts(from: String, to: String) {
+            reKeyedTables += "workout" to from
+            reKeySet(workouts, from, to)
+        }
+        override suspend fun reKeyAppleDaily(from: String, to: String) { reKeyedTables += "appleDaily" to from }
+        override suspend fun reKeyAppleStepHour(from: String, to: String) { reKeyedTables += "appleStepHour" to from }
+        override suspend fun reKeyMetricSeries(from: String, to: String) { reKeyedTables += "metricSeries" to from }
         override suspend fun reKeyDayOwnership(from: String, to: String) {
+            reKeyedTables += "dayOwnership" to from
             for ((day, row) in owners) if (row.deviceId == from) owners[day] = row.copy(deviceId = to)
         }
-        override suspend fun reKeySleepStates(from: String, to: String) {}
-        override suspend fun reKeyLabMarkers(from: String, to: String) {}
-        override suspend fun reKeyLiveSessions(from: String, to: String) {}
-        override suspend fun reKeyDismissedWorkouts(from: String, to: String) {}
-        override suspend fun reKeyDismissedSleeps(from: String, to: String) {}
+        override suspend fun reKeySleepStates(from: String, to: String) { reKeyedTables += "sleepStateSample" to from }
+        override suspend fun reKeyLabMarkers(from: String, to: String) { reKeyedTables += "labMarker" to from }
+        override suspend fun reKeyLiveSessions(from: String, to: String) { reKeyedTables += "liveSession" to from }
+        override suspend fun reKeyDismissedWorkouts(from: String, to: String) { reKeyedTables += "dismissedWorkout" to from }
+        override suspend fun reKeyDismissedSleeps(from: String, to: String) { reKeyedTables += "dismissedSleep" to from }
+        override suspend fun reKeyScoreInputProvenance(from: String, to: String) {
+            reKeyedTables += "scoreInputProvenance" to from
+            reKeySet(scoreInputProvenanceRows, from, to)
+        }
+
+        override suspend fun allDeviceScopedDeviceIds(): List<String> = deviceScopedIds.toList()
 
         /** The registry row for [id], or null (#771 adopt-serial needs the active row's fields). */
         override suspend fun pairedDevice(id: String): PairedDeviceRow? = devices[id]
 
         override suspend fun deletePairedDeviceRow(id: String) { devices.remove(id) }
-        override suspend fun deleteDeviceRow(id: String) {}
+        override suspend fun deleteDeviceRow(id: String) { deletedDeviceRows += id }
     }
 
     /** Registry over the fake DAO with a pass-through transactor (Room's withTransaction stand-in). */
@@ -327,6 +375,136 @@ class DeviceRegistryTest {
         assertEquals(1, reg.all().size)
         assertEquals("my-whoop", reg.all().first().id)
         assertEquals("my-whoop", reg.activeDeviceId())
+    }
+
+    /**
+     * Drift guard for the OTHER half of the fan-out (#1303 audit): [DeviceRegistry.adoptSerialIdentity]
+     * must re-key ONE deviceId-keyed table per `reKey*(from, to)` method the DAO exposes. Before this fix,
+     * `scoreInputProvenance` had a `reKey*` counterpart missing entirely, so its rows survived under the
+     * pre-adoption id after every adopt — exactly the failure this guard now catches for any future table.
+     */
+    @Test
+    fun adoptSerialIdentityReKeysEveryDaoReKeyMethod() = runBlocking {
+        val dao = FakeRegistryDao()
+        dao.devices["old-id"] = PairedDeviceRow(
+            id = "old-id", brand = "WHOOP", model = "WHOOP", nickname = null,
+            sourceKind = SourceKind.liveBLE.name, capabilities = "hr,hrv",
+            status = DeviceStatus.active.name, addedAt = 50, lastSeenAt = 50,
+        )
+        val reg = registryWith(dao)
+
+        reg.adoptSerialIdentity("old-id", "whoop-serial")
+
+        val daoReKeyMethods = DeviceRegistryDao::class.java.declaredMethods
+            .map { it.name }
+            .filter { it.startsWith("reKey") }
+            .toSet()
+        val reKeyedForPrimaryId = dao.reKeyedTables.filter { it.second == "old-id" }.map { it.first }.toSet()
+
+        assertEquals(
+            "adoptSerialIdentity re-keyed ${reKeyedForPrimaryId.size} tables but the DAO exposes " +
+                "${daoReKeyMethods.size} reKey* methods — a deviceId-keyed re-key is unwired, so that " +
+                "device's rows would be stranded under the pre-adoption id after an adopt. Add the missing " +
+                "dao.reKey…(from, to) call to DeviceRegistry.reKeyDeviceScopedRows.",
+            daoReKeyMethods.size, reKeyedForPrimaryId.size,
+        )
+    }
+
+    /** #1303 audit finding: scoreInputProvenance was missing from the reKey fan-out even though
+     *  deleteDeviceData already cleared it — an adopt left its rows under the pre-adoption id. */
+    @Test
+    fun adoptSerialIdentityReKeysScoreInputProvenance() = runBlocking {
+        val dao = FakeRegistryDao()
+        dao.devices["old-id"] = PairedDeviceRow(
+            id = "old-id", brand = "WHOOP", model = "WHOOP", nickname = null,
+            sourceKind = SourceKind.liveBLE.name, capabilities = "hr,hrv",
+            status = DeviceStatus.active.name, addedAt = 50, lastSeenAt = 50,
+        )
+        dao.scoreInputProvenanceRows["old-id"] = mutableSetOf("2026-06-15|recovery")
+
+        registryWith(dao).adoptSerialIdentity("old-id", "whoop-serial")
+
+        assertEquals(setOf("2026-06-15|recovery"), dao.scoreInputProvenanceRows["whoop-serial"])
+        assertNull(dao.scoreInputProvenanceRows["old-id"])
+    }
+
+    /**
+     * #1303 heal: the runner over [OrphanHeal.plan]. Seeds the phone-shaped case — a stranded pre-adoption
+     * id (bare + `-noop`) holding a mix of clashing and unique rows across the tables the pure-function
+     * spec calls out — and asserts the merge actually moves data, not just that a call happened.
+     */
+    @Test
+    fun healOrphanedWhoopIdsMergesStrandedRowsAndIsIdempotent() = runBlocking {
+        val dao = FakeRegistryDao()
+        dao.devices["my-whoop"] = PairedDeviceRow(
+            id = "my-whoop", brand = "WHOOP", model = "WHOOP", nickname = null,
+            sourceKind = SourceKind.liveBLE.name, capabilities = "hr,hrv",
+            status = DeviceStatus.archived.name, addedAt = 1, lastSeenAt = 1,
+        )
+        dao.devices["whoop-4C0002505"] = PairedDeviceRow(
+            id = "whoop-4C0002505", brand = "WHOOP", model = "WHOOP 5.0", nickname = null,
+            sourceKind = SourceKind.liveBLE.name, capabilities = "hr,hrv,sleep",
+            status = DeviceStatus.active.name, addedAt = 2, lastSeenAt = 2,
+        )
+        // Duplicate sleepSession/dailyMetric keys under both the stranded and the active computed id
+        // (the same night double-scored under each) plus one day unique to the stranded id.
+        dao.sleepSessions["whoop-5AG0668542-noop"] = mutableSetOf("2026-09-01", "2026-09-02")
+        dao.sleepSessions["whoop-4C0002505-noop"] = mutableSetOf("2026-09-01")
+        dao.dailyMetrics["whoop-5AG0668542-noop"] = mutableSetOf("2026-09-01", "2026-09-02")
+        dao.dailyMetrics["whoop-4C0002505-noop"] = mutableSetOf("2026-09-01")
+        // A workout detected only under the stranded id.
+        dao.workouts["whoop-5AG0668542-noop"] = mutableSetOf("workout-1")
+        // scoreInputProvenance stranded under the bare (non-computed) old id.
+        dao.scoreInputProvenanceRows["whoop-5AG0668542"] = mutableSetOf("2026-09-01|recovery")
+        dao.deviceScopedIds = setOf(
+            "whoop-5AG0668542", "whoop-5AG0668542-noop",
+            "whoop-4C0002505", "whoop-4C0002505-noop",
+        )
+        val reg = registryWith(dao)
+
+        val merges = reg.healOrphanedWhoopIds()
+
+        assertEquals(listOf(OrphanHeal.Merge("whoop-5AG0668542", "whoop-4C0002505")), merges)
+        // Nothing left under either shape of the stranded id.
+        assertNull(dao.sleepSessions["whoop-5AG0668542-noop"])
+        assertNull(dao.dailyMetrics["whoop-5AG0668542-noop"])
+        assertNull(dao.workouts["whoop-5AG0668542-noop"])
+        assertNull(dao.scoreInputProvenanceRows["whoop-5AG0668542"])
+        // Active rows unchanged where a key already existed there (canonical wins the clash) — the unique
+        // day and workout still moved across.
+        assertEquals(setOf("2026-09-01", "2026-09-02"), dao.sleepSessions["whoop-4C0002505-noop"])
+        assertEquals(setOf("2026-09-01", "2026-09-02"), dao.dailyMetrics["whoop-4C0002505-noop"])
+        assertEquals(setOf("workout-1"), dao.workouts["whoop-4C0002505-noop"])
+        assertEquals(setOf("2026-09-01|recovery"), dao.scoreInputProvenanceRows["whoop-4C0002505"])
+        // The leftover `device` provenance row for the stranded id is dropped too.
+        assertTrue(dao.deletedDeviceRows.contains("whoop-5AG0668542"))
+
+        // Second run: nothing is present under the stranded id any more (as a real re-query would find
+        // after the merge), so the heal is a no-op.
+        dao.deviceScopedIds = setOf("whoop-4C0002505", "whoop-4C0002505-noop")
+        assertEquals(emptyList<OrphanHeal.Merge>(), reg.healOrphanedWhoopIds())
+    }
+
+    /** Multi-WHOOP installs are ambiguous — the heal must not guess which pairing owns a stranded id. */
+    @Test
+    fun healOrphanedWhoopIdsEmitsNothingForAmbiguousMultiWhoop() = runBlocking {
+        val dao = FakeRegistryDao()
+        dao.devices["whoop-active-1"] = PairedDeviceRow(
+            id = "whoop-active-1", brand = "WHOOP", model = "WHOOP 5.0", nickname = null,
+            sourceKind = SourceKind.liveBLE.name, capabilities = "hr",
+            status = DeviceStatus.active.name, addedAt = 1, lastSeenAt = 1,
+        )
+        dao.devices["whoop-paired-1"] = PairedDeviceRow(
+            id = "whoop-paired-1", brand = "WHOOP", model = "WHOOP 4.0", nickname = null,
+            sourceKind = SourceKind.liveBLE.name, capabilities = "hr",
+            status = DeviceStatus.paired.name, addedAt = 2, lastSeenAt = 2,
+        )
+        dao.deviceScopedIds = setOf("whoop-orphan-id", "whoop-active-1", "whoop-paired-1")
+        val reg = registryWith(dao)
+
+        assertEquals(emptyList<OrphanHeal.Merge>(), reg.healOrphanedWhoopIds())
+        assertTrue(dao.reKeyedTables.isEmpty())
+        assertTrue(dao.deletedDeviceRows.isEmpty())
     }
 
     @Test

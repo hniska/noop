@@ -224,6 +224,49 @@ public struct DeviceRegistryStore: Sendable {
         }
     }
 
+    /// #1303 heal: finish an interrupted serial adoption. Work already in flight when an adoption commits
+    /// (an analysis/re-score pass, an offload chunk being persisted) can still hold the OLD id and write
+    /// under it AFTER `adoptSerialIdentity`'s re-key, stranding those rows under an id with no registry
+    /// row — nothing reads them, but a push export would keep sending them.
+    ///
+    /// Collects the deviceIds actually present across every device-scoped table, plans merges via the
+    /// pure `OrphanHeal.plan`, and re-keys each — the base id and its `-noop` computed sibling — in one
+    /// transaction, reusing the SAME generic UPDATE-OR-IGNORE-then-DELETE fan-out `adoptSerialIdentity`
+    /// uses. No-op (returns `[]`) when there is nothing to heal — cheap on every launch. Safe to call
+    /// again after an adoption once any work still in flight under the pre-adoption id can have finished.
+    /// Kotlin twin: `DeviceRegistry.healOrphanedWhoopIds`.
+    @discardableResult
+    public func healOrphanedWhoopIds() throws -> [OrphanHeal.Merge] {
+        let dataIds = try dbQueue.read { db -> Set<String> in
+            var ids = Set<String>()
+            for table in Self.deviceScopedTables {
+                for id in try String.fetchAll(db, sql: "SELECT DISTINCT deviceId FROM \(table)") {
+                    ids.insert(id)
+                }
+            }
+            return ids
+        }
+        let registry = try all().map { OrphanHeal.RegistryEntry(id: $0.id, status: $0.status.rawValue) }
+        let merges = OrphanHeal.plan(dataDeviceIds: dataIds, registry: registry)
+        guard !merges.isEmpty else { return [] }
+        try dbQueue.write { db in
+            for merge in merges {
+                for (from, to) in [(merge.from, merge.to),
+                                   (merge.from + Self.computedSuffix, merge.to + Self.computedSuffix)] {
+                    for table in Self.deviceScopedTables {
+                        try db.execute(sql: "UPDATE OR IGNORE \(table) SET deviceId = ? WHERE deviceId = ?",
+                                       arguments: [to, from])
+                        try db.execute(sql: "DELETE FROM \(table) WHERE deviceId = ?", arguments: [from])
+                    }
+                }
+                // The orphan has no pairedDevice row by definition; drop any leftover `device` provenance
+                // row too, matching adoptSerialIdentity's own cleanup.
+                try db.execute(sql: "DELETE FROM device WHERE id = ?", arguments: [merge.from])
+            }
+        }
+        return merges
+    }
+
     // MARK: day ownership
     public struct DayOwner: Equatable { public let deviceId: String; public let locked: Bool }
 

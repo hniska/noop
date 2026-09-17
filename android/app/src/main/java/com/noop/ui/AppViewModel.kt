@@ -233,6 +233,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** One always-on log line per #1303 heal merge. Never logs a full serial or full id — only the
+     *  `logSafe`-redacted prefix of the part after `whoop-`, same rule the adoption log line follows. */
+    private fun logOrphanHeal(merges: List<com.noop.data.OrphanHeal.Merge>) {
+        val whoopPrefix = "${com.noop.data.WhoopSerialIdentity.ID_PREFIX}-" // "whoop-"
+        for (merge in merges) {
+            val serialPart = merge.from.removePrefix(whoopPrefix)
+            val prefix = com.noop.data.WhoopSerialIdentity.logSafe(serialPart)
+            ble.logIdentity("identity heal (#1303): merged stranded rows of a previous WHOOP id ($prefix) into the active strap")
+        }
+    }
+
     /** Re-read the active device row and republish its display name. Called at launch + after a setActive. */
     fun refreshActiveDeviceName() {
         viewModelScope.launch {
@@ -437,12 +448,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // store the Settings screen edits. Feeds the on-device scorer's HRmax/zones/calories.
     private val profileStore = ProfileStore.from(app.applicationContext)
 
-    /** The active strap source id (raw streams + imported history live under this). Resolved once at
-     *  startup from the device registry (see [NoopApplication.activeDeviceId]); falls back to the
-     *  legacy "my-whoop", so behaviour is unchanged today. Public (not private) so the Today screen's
-     *  workout union can follow a re-paired strap's fresh "whoop-<id>" instead of stranding its
-     *  recordings under a read pinned to the literal "my-whoop" (#814 twin of the Workouts screen). */
-    val deviceId = noopApp.activeDeviceId
+    /**
+     * The active strap source id (raw streams + imported history live under this). Reads
+     * [NoopApplication.activeDeviceId] live on every access — NOT a val captured once at construction.
+     *
+     * #1303 field bug: a `val deviceId = noopApp.activeDeviceId` snapshot here meant that once a serial
+     * adoption committed (`onActiveDeviceAdopted` updates the app-level field, but never this already-
+     * constructed ViewModel's copy), every read through THIS property — the one-shot on-upgrade
+     * passes, the 15/30-min analyze loop's `importedDeviceId`, live HR/workout persistence — kept writing
+     * under the PRE-adoption id for the rest of the process's life, not just the brief in-flight window
+     * the post-adopt heal delay covers. A phone log showed a `dailyMetric` row written under the old id
+     * three hours after the adopt, stopping only when the process restarted. Each read here now follows
+     * whichever device is CURRENTLY active, so no long-lived caller can go stale; a caller that must use
+     * ONE id across a multi-step operation should capture it into a local at the top of that operation
+     * (mirrors the existing `activeStrapId` getter above). Falls back to the legacy "my-whoop", so
+     * single-WHOOP behaviour is unchanged today. Public (not private) so the Today screen's workout union
+     * can follow a re-paired strap's fresh "whoop-<id>" instead of stranding its recordings under a read
+     * pinned to the literal "my-whoop" (#814 twin of the Workouts screen).
+     */
+    val deviceId: String get() = noopApp.activeDeviceId
 
     /** Last (bins, daysObserved) computed on the collector pass. Reused by the cycle-tracking
      *  re-evaluates below so they need no store read of their own — without this, flipping the
@@ -914,6 +938,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // both ids (field-confirmed on a 5/MG before this line existed).
                     noopApp.onActiveDeviceAdopted(serialId)
                     noopApp.sourceCoordinator.onActiveDeviceChanged(serialId)
+                    // #1303 heal follow-up: work already in flight when the adopt above committed (an
+                    // analysis/re-score pass — up to ~60 s — or an offload chunk being persisted) can still
+                    // hold the OLD id and write under it AFTER the re-key, stranding those rows under an id
+                    // the registry no longer knows. Run the heal again once such work has had time to
+                    // finish; the launch-time heal (below) also covers this, but only on the NEXT app start.
+                    viewModelScope.launch {
+                        delay(ORPHAN_HEAL_FOLLOWUP_DELAY_MS)
+                        logOrphanHeal(deviceRegistry.healOrphanedWhoopIds())
+                    }
                 }
             }
         }
@@ -1128,6 +1161,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // WHOOP5 skin-temp scale into every day of it.
                     ownerSource = RegistryDayOwnerSource(noopApp.deviceRegistry),
                 )
+            }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
+            // #1303 heal: finish any adoption an earlier run left half-done. Work in flight when a serial
+            // adoption committed (an analysis pass, an offload chunk) can still hold the OLD id and write
+            // under it AFTER the re-key, stranding those rows under an id with no registry row. Not a
+            // one-shot gate — it must also heal future races, and it is cheap (a handful of SELECTs) when
+            // there is nothing to do — so it runs on EVERY launch, not just once on upgrade.
+            runCatching {
+                logOrphanHeal(noopApp.deviceRegistry.healOrphanedWhoopIds())
             }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
             while (isActive) {
                 // #547 RE-POLLUTION: a sync since the last tick may have flagged a re-heal (its ingest gate
@@ -3084,6 +3125,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val ANALYZE_INTERVAL_MS = 30 * 60 * 1_000L
         /** Daily re-arm cadence for the single-instant strap firmware alarm (secondary buzz cue). */
         const val STRAP_ALARM_REARM_INTERVAL_MS = 24 * 60 * 60 * 1_000L
+        /** #1303 heal follow-up delay after a serial adoption commits — long enough for the analysis pass
+         *  (~60 s) and an in-flight offload write to finish under the pre-adoption id before re-checking. */
+        const val ORPHAN_HEAL_FOLLOWUP_DELAY_MS = 120_000L
         /** SharedPreferences key for the persisted double-tap action (stored as the enum NAME). */
         const val DOUBLE_TAP_ACTION_KEY = "noop.doubleTapAction"
     }

@@ -131,6 +131,11 @@ class SourceCoordinatorAdoptionTest {
         override suspend fun reKeyLiveSessions(from: String, to: String) {}
         override suspend fun reKeyDismissedWorkouts(from: String, to: String) {}
         override suspend fun reKeyDismissedSleeps(from: String, to: String) {}
+        override suspend fun reKeyScoreInputProvenance(from: String, to: String) {}
+        override suspend fun deleteScoreInputProvenanceByDeviceId(deviceId: String) {}
+
+        // #1303 heal: not exercised by this test — no device-scoped sample data is modelled here.
+        override suspend fun allDeviceScopedDeviceIds(): List<String> = emptyList()
 
         override suspend fun pairedDevice(id: String): PairedDeviceRow? = devices[id]
 
