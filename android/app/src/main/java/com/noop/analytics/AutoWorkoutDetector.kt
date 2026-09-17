@@ -18,7 +18,7 @@ import kotlin.math.sqrt
  * "Save" to turn a suggestion into a manual workout, or X to dismiss it forever.
  *
  * The thresholds here are intentionally CONSERVATIVE (low sensitivity): a sustained ≥12-min
- * elevation of HR ≥ resting+30 bpm, brief (≤90 s) dips tolerated, near windows merged. This
+ * elevation of HR ≥ resting+50 bpm, brief (≤90 s) dips tolerated, near windows merged. This
  * is tuned to avoid false positives from stress / caffeine / a brief flight of stairs, at the
  * cost of missing the odd short or gentle session — exactly right for a SUGGESTION you can
  * decline. An OPTIONAL continuous motion signal, when one is readily available, is required as
@@ -32,8 +32,10 @@ object AutoWorkoutDetector {
 
     // ---- Constants (keep byte-identical with the Swift twin) ----
 
-    /** Elevated gate: bpm must be at least restingHR + this margin to count as "working". */
-    const val elevatedMarginBPM: Int = 30
+    /** Elevated gate: bpm must be at least restingHR + this margin to count as "working". Raised from
+     *  30 to 50 (#workout-hr-gate): at +30 a brisk walk cleared the floor and got suggested, which
+     *  users don't want offered as a "workout" — +50 keeps the suggestion to genuinely elevated effort. */
+    const val elevatedMarginBPM: Int = 50
 
     /** A candidate must hold the elevated gate for a contiguous span of at least this long. */
     const val minSustainedMin: Double = 12.0

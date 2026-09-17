@@ -1,5 +1,6 @@
 import XCTest
 import WhoopStore
+import StrandAnalytics
 @testable import Strand
 
 /// Pins the pure workout-editing logic: source classification (the macOS read model has no
@@ -306,6 +307,35 @@ final class WorkoutSourceTests: XCTestCase {
         XCTAssertNotNil(build(1_000_000))     // exactly 1,000 km
         XCTAssertNil(build(-1))
         XCTAssertNil(build(1_000_001))
+    }
+
+    // MARK: - editSeed (#workout-edit-auto-detect)
+
+    func testEditSeedMirrorsWhatSaveDetectedWorkoutWouldPersist() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let w = DetectedWorkout(startSec: 1_699_998_000, endSec: 1_699_999_200,
+                                avgBpm: 132, peakBpm: 140, durationMin: 20)
+        let seed = WorkoutSource.editSeed(for: w, now: now)
+        XCTAssertNotNil(seed)
+        XCTAssertEqual(seed?.startTs, w.startSec)
+        XCTAssertEqual(seed?.sport, "Workout")           // generic — we don't claim a classified sport
+        XCTAssertEqual(seed?.source, "manual")
+        XCTAssertEqual(seed?.avgHr, w.avgBpm)
+        XCTAssertNil(seed?.energyKcal)                   // never fabricated
+        XCTAssertNil(seed?.strain)
+        // Duration derives from the seed row itself (endTs - startTs), matching the detected window,
+        // not a separately-tracked value that could drift from it.
+        XCTAssertEqual(seed.map { $0.endTs - $0.startTs }, w.durationMin * 60)
+    }
+
+    func testEditSeedIsNilWhenTheCandidateCantMakeAnHonestRow() {
+        // A candidate whose start is in the future relative to `now` can't build an honest row — mirrors
+        // buildManualRow's own guard. Not expected from a real detector output, but editSeed must still
+        // fail closed rather than crash or fabricate a row.
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let w = DetectedWorkout(startSec: 1_700_003_600, endSec: 1_700_004_800,
+                                avgBpm: 120, peakBpm: 128, durationMin: 20)
+        XCTAssertNil(WorkoutSource.editSeed(for: w, now: now))
     }
 
     // MARK: - Start / Stop / Duration linking (#workout-edit-times)

@@ -23,7 +23,7 @@ final class AutoWorkoutDetectorTraceTests: XCTestCase {
         XCTAssertEqual(traced.count, 1)
         // Inputs + thresholds lines present.
         XCTAssertTrue(lines.contains { $0.hasPrefix("autoDetect path=autoDetect hrSamples=") })
-        XCTAssertTrue(lines.contains { $0.contains("autoDetect thresholds elevatedMargin=30bpm") })
+        XCTAssertTrue(lines.contains { $0.contains("autoDetect thresholds elevatedMargin=50bpm") })
         XCTAssertTrue(lines.contains { $0.contains("verdict=offered") })
         XCTAssertTrue(lines.contains { $0.contains("autoDetect result windows=1") })
         XCTAssertFalse(lines.contains { $0.contains("\u{2014}") })

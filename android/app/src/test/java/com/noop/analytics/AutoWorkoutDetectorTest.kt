@@ -25,7 +25,7 @@ class AutoWorkoutDetectorTest {
     private fun block(start: Long, durS: Int, bpm: Int): List<HrSample> =
         (0 until durS).map { hr(start + it, bpm) }
 
-    // resting 60 → floor = 90. Workout bpm 120 is elevated; rest bpm 65 is not.
+    // resting 60 → floor = 110. Workout bpm 120 is elevated; rest bpm 65 is not.
 
     @Test fun elevatedSpanIsDetected() {
         // 20 min sustained at 120 bpm, embedded in rest. One workout, ~20 min, avg/peak 120.
@@ -65,7 +65,7 @@ class AutoWorkoutDetectorTest {
     }
 
     @Test fun lowSpanIsRejected() {
-        // 20 min at 85 bpm: resting 60 → floor 90, so 85 never clears the gate → nothing.
+        // 20 min at 85 bpm: resting 60 → floor 110, so 85 never clears the gate → nothing.
         val rest = 60
         val start = 4_000_000L
         val hr = block(start - 300, 300, 65) + block(start, 20 * 60, 85) + block(start + 1200, 300, 65)
@@ -129,9 +129,31 @@ class AutoWorkoutDetectorTest {
     }
 
     @Test fun defaultRestingHrIsUsedWhenNull() {
-        // No restingHR → default 60 → floor 90. 20 min at 120 is detected.
+        // No restingHR → default 60 → floor 110. 20 min at 120 is detected.
         val start = 9_000_000L
         val hr = block(start - 300, 300, 65) + block(start, 20 * 60, 120) + block(start + 1200, 300, 65)
         assertEquals(1, AutoWorkoutDetector.detect(hr).size)
+    }
+
+    // #workout-hr-gate: the elevated margin was raised from +30 to +50 bpm — a light walk (resting+40,
+    // which cleared the OLD +30 floor of 90) must no longer be suggested; a real workout (resting+55)
+    // must still clear the raised floor of 110. This regression test FAILS if elevatedMarginBPM regresses
+    // to 30 (a resting+40 walk would then be elevated and produce a candidate).
+    @Test fun lightWalkNotSuggestedUnderRaisedGate() {
+        val rest = 60
+        val start = 10_000_000L
+        // resting 60 + 40 = 100 bpm, sustained 20 min: below the raised +50 floor (110) → nothing.
+        val hr = block(start - 300, 300, 65) + block(start, 20 * 60, 100) + block(start + 1200, 300, 65)
+        assertTrue("resting+40 bpm must NOT clear the raised +50 gate",
+            AutoWorkoutDetector.detect(hr, restingHR = rest).isEmpty())
+    }
+
+    @Test fun realWorkoutStillSuggestedUnderRaisedGate() {
+        val rest = 60
+        val start = 11_000_000L
+        // resting 60 + 55 = 115 bpm, sustained 20 min: clears the raised +50 floor (110) → one workout.
+        val hr = block(start - 300, 300, 65) + block(start, 20 * 60, 115) + block(start + 1200, 300, 65)
+        assertEquals("resting+55 bpm must still clear the raised +50 gate",
+            1, AutoWorkoutDetector.detect(hr, restingHR = rest).size)
     }
 }

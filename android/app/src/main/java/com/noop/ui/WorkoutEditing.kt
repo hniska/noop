@@ -1,5 +1,6 @@
 package com.noop.ui
 
+import com.noop.analytics.AutoWorkoutDetector
 import com.noop.analytics.WorkoutsTrace
 import com.noop.data.DismissedWorkout
 import com.noop.data.WorkoutRow
@@ -494,6 +495,40 @@ object WorkoutEditing {
         "Running", "Walking", "Cycling", "Strength Training", "Swimming", "Rowing", "Yoga", "HIIT",
         "CrossFit", "Hiking", "Tennis",
     )
+
+    // MARK: - Auto-detect card "Edit" pre-fill (#workout-edit-auto-detect)
+    //
+    // The "Looks like a workout" card's Edit button opens ManualWorkoutDialog PRE-FILLED with the
+    // detected window instead of saving it outright. The seed row is built through the SAME rule the
+    // card's plain "Save it" tap persists, so editing before saving starts from exactly what a direct
+    // save would have written (generic "Workout" sport, avg HR filled, nothing captured the detector
+    // didn't actually measure). Twin of Swift `WorkoutSource.editSeed`.
+
+    /**
+     * The manual-dialog pre-fill row for a detected candidate [w], under [deviceId] (the active strap
+     * id — same as [AutoWorkoutNudgeCard]'s plain save path). Pure (no persistence): the caller passes
+     * this as the dialog's `editing` seed, then on Save persists the (possibly edited) result through
+     * the normal manual-save path with `replacing = null` (this seed was never itself stored). Null
+     * only when the candidate can't make an honest row ([buildManualRow]'s own guards) — not expected
+     * in practice since a [AutoWorkoutDetector.DetectedWorkout] already comes from the detector's valid
+     * ranges.
+     */
+    fun editSeed(
+        w: AutoWorkoutDetector.DetectedWorkout,
+        deviceId: String,
+        nowSeconds: Long = System.currentTimeMillis() / 1000L,
+    ): WorkoutRow? {
+        val durationMin = ((w.endSec - w.startSec) / 60L).toInt().coerceAtLeast(1)
+        return buildManualRow(
+            deviceId = deviceId,
+            startSeconds = w.startSec,
+            durationMin = durationMin,
+            sport = "Workout",
+            avgHr = w.avgBpm,
+            energyKcal = null,
+            nowSeconds = nowSeconds,
+        )
+    }
 }
 
 // MARK: - Filter predicate (#64)

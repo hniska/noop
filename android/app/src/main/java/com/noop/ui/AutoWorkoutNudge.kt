@@ -54,10 +54,14 @@ import java.util.Locale
  *
  *   "Looks like a workout around <start>–<end> (avg HR <avg>, <dur> min). Save it?"
  *
- * SAVE → builds a manual-style "Workout" row over the window (avg HR filled) via the existing
- * [WorkoutEditing.buildManualRow] + [com.noop.data.WhoopRepository.saveManualWorkout] path. DISMISS
- * (× or "Not a workout") → records the window in the durable, SEPARATE [AutoWorkoutPrefs] dismissed set
- * so it never re-prompts. It NEVER creates a workout without the user tapping Save.
+ * SAVE → builds a manual-style "Workout" row over the window (avg HR filled) via
+ * [WorkoutEditing.editSeed] + [com.noop.data.WhoopRepository.saveManualWorkout], saved AT ONCE. EDIT →
+ * opens the same [ManualWorkoutDialog] the Workouts screen uses, PRE-FILLED with that same seed but NOT
+ * yet saved — Cancel leaves the card untouched; Save persists the (possibly retimed/relabelled) result
+ * through the identical manual-save path and ALSO records the original detected span as dismissed, so
+ * the suggestion never returns even if the saved times no longer overlap it. DISMISS (× or
+ * "Delete") → records the window in the durable, SEPARATE [AutoWorkoutPrefs] dismissed set so it
+ * never re-prompts. It NEVER creates a workout without the user tapping Save (in either flow).
  *
  * Design-Reset compliant: a flat accent-tinted [NoopCard], NoopMetrics tokens, no gold — matching the
  * other Today cards (matches the iOS source exactly).
@@ -66,8 +70,9 @@ import java.util.Locale
 /** The strap source the scan + saves use, matching the rest of Today ("my-whoop"). */
 private const val AUTO_DETECT_DEVICE = "my-whoop"
 
-/** Generic sport label for a saved auto-detected bout — the user can re-label via Workouts → Edit. */
-private const val AUTO_DETECT_SPORT = "Workout"
+// The generic sport label for a saved auto-detected bout ("Workout", the user can re-label via
+// Workouts → Edit) is now owned by WorkoutEditing.editSeed — both the plain Save button and the Edit
+// dialog's pre-fill go through it, so the label can't drift between the two paths.
 
 /** Days of HR history the scan covers — matches the iOS `autoDetectCandidate(daysBack: 2)`. */
 private const val AUTO_DETECT_DAYS_BACK = 2L
@@ -104,6 +109,10 @@ fun AutoWorkoutNudgeCard(
     var candidate by remember { mutableStateOf<AutoWorkoutDetector.DetectedWorkout?>(null) }
     // Hide immediately on Save/X without waiting for the next reload (mirrors iOS `handledThisSession`).
     var handledThisSession by remember { mutableStateOf(false) }
+    // #workout-edit-auto-detect: the candidate whose Edit button was tapped — drives ManualWorkoutDialog,
+    // pre-filled via WorkoutEditing.editSeed. null = no dialog. Cancelling it leaves the card untouched
+    // (mirrors iOS AutoWorkoutCard's editTarget).
+    var editTarget by remember { mutableStateOf<AutoWorkoutDetector.DetectedWorkout?>(null) }
 
     // Re-scan after Today appears / when the data refreshes (days = the recompute trigger; the Android
     // analog of the iOS refreshSeq). All reads + detection run off the main thread. Mirrors `reload()`.
@@ -112,6 +121,34 @@ fun AutoWorkoutNudgeCard(
         // A fresh scan that surfaces a DIFFERENT window resets the session guard so a new bout can show.
         if (next != candidate) handledThisSession = false
         candidate = next
+    }
+
+    // #workout-edit-auto-detect: the Edit dialog, pre-filled via WorkoutEditing.editSeed. Rendered
+    // UNCONDITIONALLY (ahead of the early-return below) so it survives `handledThisSession`/`candidate`
+    // changing underneath it — mirrors iOS `AutoWorkoutCard` attaching `.sheet(item: $editTarget)` on the
+    // outer Group rather than inside the card's own conditional body. Cancel leaves the card exactly as
+    // it was (no state changes below `onDismiss`). Save always persists a fresh ADD (replacing = null —
+    // this seed was never itself stored, so there is nothing to replace, mirroring iOS's AutoWorkoutCard
+    // ignoring the dialog's echoed `replacing`), then records the ORIGINAL detected span as dismissed so
+    // the suggestion never returns — including when the user moved the saved row's start/stop away from
+    // the window that triggered it.
+    editTarget?.let { target ->
+        val seed = WorkoutEditing.editSeed(target, deviceId = viewModel.deviceId)
+        if (seed != null) {
+            ManualWorkoutDialog(
+                editing = seed,
+                onDismiss = { editTarget = null },
+                onSave = { saved, _ ->
+                    // #214: save on the ViewModel's scope (survives this composable being torn down the
+                    // instant handledThisSession flips), same reasoning as the plain Save button below.
+                    viewModel.saveManualWorkout(saved, replacing = null)
+                    AutoWorkoutPrefs.dismiss(context, target)
+                    editTarget = null
+                    handledThisSession = true
+                    candidate = null
+                },
+            )
+        }
     }
 
     val w = candidate
@@ -175,25 +212,17 @@ fun AutoWorkoutNudgeCard(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
                     onClick = {
                         // Build the manual-style "Workout" row over the detected window (avg HR filled),
-                        // saved via the SAME manual path the Workouts screen uses. buildManualRow is pure.
-                        val durMin = ((w.endSec - w.startSec) / 60L).toInt().coerceAtLeast(1)
-                        val row = WorkoutEditing.buildManualRow(
-                            // Save under the ACTIVE strap id (what the Workouts union reads, #200/#814),
-                            // mirroring iOS `saveDetectedWorkout`. Not the visibility fix (workoutsUnion
-                            // reads "my-whoop" too) but keeps the id consistent with the list + exclusion.
-                            deviceId = viewModel.deviceId,
-                            startSeconds = w.startSec,
-                            durationMin = durMin,
-                            sport = AUTO_DETECT_SPORT,
-                            avgHr = w.avgBpm,
-                            energyKcal = null,
-                        )
+                        // saved via the SAME manual path the Workouts screen uses. editSeed is pure.
+                        // Save under the ACTIVE strap id (what the Workouts union reads, #200/#814),
+                        // mirroring iOS `saveDetectedWorkout`. Not the visibility fix (workoutsUnion
+                        // reads "my-whoop" too) but keeps the id consistent with the list + exclusion.
+                        val row = WorkoutEditing.editSeed(w, deviceId = viewModel.deviceId)
                         // #214 ROOT CAUSE: save on the ViewModel's scope, NOT the card's. Setting
                         // handledThisSession=true removes this card from composition immediately (see the
                         // `return` gate above), which CANCELS its rememberCoroutineScope — so the old
@@ -209,13 +238,20 @@ fun AutoWorkoutNudgeCard(
                     ),
                 ) { Text(uiString(R.string.l10n_auto_workout_nudge_save_it_01d23661)) }
 
+                // #workout-edit-auto-detect: open the same manual-add dialog the Workouts screen uses,
+                // pre-filled with the detected window, so the user can correct the times/sport BEFORE it
+                // saves rather than after.
+                OutlinedButton(onClick = { editTarget = w }) {
+                    Text(uiString(R.string.l10n_today_screen_edit_5301648d), color = Palette.textSecondary)
+                }
+
                 OutlinedButton(
                     onClick = {
                         AutoWorkoutPrefs.dismiss(context, w)
                         handledThisSession = true
                         candidate = null
                     },
-                ) { Text(uiString(R.string.l10n_auto_workout_nudge_not_a_workout_15c5f784), color = Palette.textSecondary) }
+                ) { Text(uiString(R.string.workout_action_delete), color = Palette.textSecondary, maxLines = 1) }
             }
         }
     }

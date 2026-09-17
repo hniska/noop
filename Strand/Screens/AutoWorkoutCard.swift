@@ -8,10 +8,14 @@ import StrandAnalytics
 // toggle is on and `Repository.autoDetectCandidate()` finds a recent sustained-elevated HR
 // window that isn't already saved and wasn't previously dismissed.
 //
-// It only ever SUGGESTS: tapping Save creates a manual-style "Workout" for the window (via the
-// same manual-save path the edit sheet uses); the X dismisses it durably so it never re-prompts.
-// Nothing is created automatically. Design-Reset compliant — a flat NoopCard using NoopMetrics /
-// StrandPalette / StrandFont, no gold, matching the other Today cards.
+// It only ever SUGGESTS: tapping "Save it" creates a manual-style "Workout" for the window AT ONCE
+// (via the same manual-save path the edit sheet uses); "Edit" opens that SAME `ManualWorkoutSheet`
+// pre-filled with the window but NOT yet saved — Cancel leaves the card untouched, Save persists the
+// (possibly retimed/relabelled) result through the identical manual-save path and ALSO records the
+// original detected window as dismissed, so the suggestion never returns even if the saved times no
+// longer overlap it. The X dismisses it durably so it never re-prompts. Nothing is created
+// automatically. Design-Reset compliant — a flat NoopCard using NoopMetrics / StrandPalette /
+// StrandFont, no gold, matching the other Today cards.
 
 struct AutoWorkoutCard: View {
 
@@ -27,6 +31,17 @@ struct AutoWorkoutCard: View {
     /// Guards the Save button while the write is in flight.
     @State private var saving = false
 
+    /// #workout-edit-auto-detect: the candidate whose Edit button was tapped — drives the manual sheet,
+    /// pre-filled via `WorkoutSource.editSeed`. nil = no sheet. Cancelling it leaves the card untouched.
+    /// Wrapped (not `DetectedWorkout` itself) purely so `.sheet(item:)` has an `Identifiable` to key on.
+    private struct EditTarget: Identifiable {
+        let workout: DetectedWorkout
+        var id: Int { workout.startSec }
+    }
+    @State private var editTarget: EditTarget?
+    /// `IntelligenceEngine` , injected at the app root, same as `TodayView`'s own edit-sheet rescore call.
+    @EnvironmentObject var intelligence: IntelligenceEngine
+
     var body: some View {
         Group {
             if autoDetectEnabled, !handledThisSession, let w = candidate {
@@ -36,6 +51,25 @@ struct AutoWorkoutCard: View {
         // Re-scan whenever the data refreshes (a sync bumps refreshSeq) or the toggle flips on.
         .task(id: AutoWorkoutLoadKey(seq: repo.refreshSeq, enabled: autoDetectEnabled)) {
             await reload()
+        }
+        // #workout-edit-auto-detect: the Edit sheet, pre-filled via `WorkoutSource.editSeed`. Save always
+        // persists a fresh ADD (`replacing: nil` , this seed was never itself stored, so the sheet's own
+        // echoed `editing` is deliberately ignored here), then records the ORIGINAL detected span as
+        // dismissed so the suggestion never returns , including when the user moved the saved row's
+        // start/stop away from the window that triggered it.
+        .sheet(item: $editTarget) { target in
+            if let seed = WorkoutSource.editSeed(for: target.workout) {
+                ManualWorkoutSheet(editing: seed) { row, _ in
+                    Task {
+                        await repo.saveManualWorkout(row, replacing: nil)
+                        repo.dismissDetectedSuggestion(target.workout)
+                        await intelligence.analyzeRecent()
+                        handledThisSession = true
+                        candidate = nil
+                        await repo.refresh()
+                    }
+                }
+            }
         }
     }
 
@@ -79,8 +113,16 @@ struct AutoWorkoutCard: View {
                     .tint(StrandPalette.accent)
                     .disabled(saving)
 
-                    Button("Not a workout") { dismiss(w) }
+                    // #workout-edit-auto-detect: open the same manual sheet the Workouts screen uses,
+                    // pre-filled with the detected window, so the user can correct the times/sport BEFORE
+                    // it saves rather than after.
+                    Button("Edit") { editTarget = EditTarget(workout: w) }
                         .buttonStyle(.bordered)
+                        .disabled(saving)
+
+                    Button("Delete") { dismiss(w) }
+                        .buttonStyle(.bordered)
+                        .lineLimit(1)
                         .disabled(saving)
                     Spacer()
                 }

@@ -14,7 +14,7 @@ import WhoopProtocol
 // to turn a suggestion into a manual workout, or X to dismiss it forever.
 //
 // The thresholds here are intentionally CONSERVATIVE (low sensitivity): a sustained ≥ 12-min
-// elevation of HR ≥ resting + 30 bpm, brief (≤ 90 s) dips tolerated, near windows merged. Tuned
+// elevation of HR ≥ resting + 50 bpm, brief (≤ 90 s) dips tolerated, near windows merged. Tuned
 // to avoid false positives from stress / caffeine / a brief flight of stairs, at the cost of
 // missing the odd short or gentle session — exactly right for a SUGGESTION you can decline. An
 // OPTIONAL continuous motion signal, when one is readily available, is required as confirmation;
@@ -57,8 +57,10 @@ public enum AutoWorkoutDetector {
 
     // MARK: - Constants (keep byte-identical with the Kotlin twin)
 
-    /// Elevated gate: bpm must be at least restingHR + this margin to count as "working".
-    public static let elevatedMarginBPM = 30
+    /// Elevated gate: bpm must be at least restingHR + this margin to count as "working". Raised from
+    /// 30 to 50 (#workout-hr-gate): at +30 a brisk walk cleared the floor and got suggested, which
+    /// users don't want offered as a "workout" — +50 keeps the suggestion to genuinely elevated effort.
+    public static let elevatedMarginBPM = 50
     /// A candidate must hold the elevated gate for a contiguous span of at least this long (12 min).
     public static let minSustainedMin: Double = 12.0
     /// A dip below the gate no longer than this does NOT break the span (a red light, a sip of water).

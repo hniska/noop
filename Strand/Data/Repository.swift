@@ -3035,16 +3035,13 @@ final class Repository: ObservableObject {
     }
 
     /// SAVE a suggested window as a manual-style "Workout" (generic sport , we don't claim a sport we
-    /// didn't classify). Built through the same `WorkoutSource.buildManualRow` the manual sheet uses, so
-    /// it persists exactly like a hand-entered session under the strap source. After saving, the screen
-    /// re-queries (the new saved span now excludes this window from re-suggestion).
+    /// didn't classify). Built through `WorkoutSource.editSeed` (the same seed the card's Edit button
+    /// pre-fills the manual sheet with), so it persists exactly like a hand-entered session under the
+    /// strap source. After saving, the screen re-queries (the new saved span now excludes this window
+    /// from re-suggestion).
     @discardableResult
     func saveDetectedWorkout(_ w: DetectedWorkout) async -> Bool {
-        let durationMin = max(1, w.durationMin)
-        let start = Date(timeIntervalSince1970: TimeInterval(w.startSec))
-        guard let row = WorkoutSource.buildManualRow(start: start, durationMin: durationMin,
-                                                     sport: "Workout", avgHr: w.avgBpm,
-                                                     energyKcal: nil) else { return false }
+        guard let row = WorkoutSource.editSeed(for: w) else { return false }
         await saveManualWorkout(row)
         return true
     }

@@ -425,6 +425,25 @@ enum WorkoutSource: Equatable {
                           avgHr: avgHr, maxHr: nil, strain: nil, distanceM: distanceM,
                           zonesJSON: nil, notes: nil, steps: nil)
     }
+
+    // MARK: - Auto-detect card "Edit" pre-fill (#workout-edit-auto-detect)
+    //
+    // The "Looks like a workout" card's Edit button opens the manual sheet PRE-FILLED with the detected
+    // window instead of saving it outright. The seed row is built through the SAME rule
+    // `Repository.saveDetectedWorkout` uses to persist a plain "Save it" tap, so editing before saving
+    // starts from exactly what a direct save would have written (generic "Workout" sport, avg HR filled,
+    // no calories/strain/zones — nothing captured that the detector didn't actually measure).
+
+    /// The manual-sheet pre-fill row for a detected candidate `w`. Pure (no persistence): the caller
+    /// passes this as the sheet's `editing:` seed, then on Save persists the (possibly edited) result
+    /// through the normal manual-save path with `replacing: nil` (this seed was never itself stored).
+    /// nil only when the candidate can't make an honest row (`buildManualRow`'s own guards) — not
+    /// expected in practice since a `DetectedWorkout` already comes from the detector's valid ranges.
+    static func editSeed(for w: DetectedWorkout, now: Date = Date()) -> WorkoutRow? {
+        let start = Date(timeIntervalSince1970: TimeInterval(w.startSec))
+        return buildManualRow(start: start, durationMin: max(1, w.durationMin), sport: "Workout",
+                              avgHr: w.avgBpm, energyKcal: nil, now: now)
+    }
 }
 
 // MARK: - Filter predicate (#64)

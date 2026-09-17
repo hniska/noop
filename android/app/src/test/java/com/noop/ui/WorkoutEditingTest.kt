@@ -360,6 +360,40 @@ class WorkoutEditingTest {
         assertNull(build(1_000_001.0))
     }
 
+    // MARK: - editSeed (#workout-edit-auto-detect)
+
+    @Test
+    fun editSeed_mirrorsWhatThePlainSaveButtonWouldPersist() {
+        val now = 1_700_000_000L
+        val w = com.noop.analytics.AutoWorkoutDetector.DetectedWorkout(
+            startSec = 1_699_998_000L, endSec = 1_699_999_200L, avgBpm = 132, peakBpm = 140, durationMin = 20,
+        )
+        val seed = WorkoutEditing.editSeed(w, deviceId = "my-whoop", nowSeconds = now)
+        requireNotNull(seed)
+        assertEquals(w.startSec, seed.startTs)
+        assertEquals("Workout", seed.sport)      // generic — we don't claim a classified sport
+        assertEquals("manual", seed.source)
+        assertEquals("my-whoop", seed.deviceId)
+        assertEquals(w.avgBpm, seed.avgHr)
+        assertNull(seed.energyKcal)              // never fabricated
+        assertNull(seed.strain)
+        // Duration derives from the seed row itself (endTs - startTs), matching the detected window,
+        // not a separately-tracked value that could drift from it.
+        assertEquals(w.durationMin * 60L, seed.endTs - seed.startTs)
+    }
+
+    @Test
+    fun editSeed_isNullWhenTheCandidateCantMakeAnHonestRow() {
+        // A candidate whose start is in the future relative to now can't build an honest row — mirrors
+        // buildManualRow's own guard. Not expected from a real detector output, but editSeed must still
+        // fail closed rather than crash or fabricate a row.
+        val now = 1_700_000_000L
+        val w = com.noop.analytics.AutoWorkoutDetector.DetectedWorkout(
+            startSec = 1_700_003_600L, endSec = 1_700_004_800L, avgBpm = 120, peakBpm = 128, durationMin = 20,
+        )
+        assertNull(WorkoutEditing.editSeed(w, deviceId = "my-whoop", nowSeconds = now))
+    }
+
     // MARK: - preservingCaptured
 
     @Test

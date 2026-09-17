@@ -19,7 +19,7 @@ final class AutoWorkoutDetectorTests: XCTestCase {
         GravitySample(ts: ts, x: x, y: 0, z: 1)
     }
 
-    // resting 60 → floor = 90. Workout bpm 120 is elevated; rest bpm 65 is not.
+    // resting 60 → floor = 110. Workout bpm 120 is elevated; rest bpm 65 is not.
 
     func testElevatedSpanIsDetected() {
         // 20 min sustained at 120 bpm, embedded in rest. One workout, ~20 min, avg/peak 120.
@@ -56,7 +56,7 @@ final class AutoWorkoutDetectorTests: XCTestCase {
     }
 
     func testLowSpanIsRejected() {
-        // 20 min at 85 bpm: resting 60 → floor 90, so 85 never clears the gate → nothing.
+        // 20 min at 85 bpm: resting 60 → floor 110, so 85 never clears the gate → nothing.
         let start = 4_000_000
         let hr = block(start - 300, 300, 65) + block(start, 20 * 60, 85) + block(start + 1200, 300, 65)
         XCTAssertTrue(AutoWorkoutDetector.detect(hr: hr, restingBpm: 60).isEmpty)
@@ -117,9 +117,29 @@ final class AutoWorkoutDetectorTests: XCTestCase {
     }
 
     func testDefaultRestingHrIsUsedWhenNull() {
-        // No restingBpm → default 60 → floor 90. 20 min at 120 is detected.
+        // No restingBpm → default 60 → floor 110. 20 min at 120 is detected.
         let start = 9_000_000
         let hr = block(start - 300, 300, 65) + block(start, 20 * 60, 120) + block(start + 1200, 300, 65)
         XCTAssertEqual(AutoWorkoutDetector.detect(hr: hr, restingBpm: nil).count, 1)
+    }
+
+    // #workout-hr-gate: the elevated margin was raised from +30 to +50 bpm — a light walk (resting+40,
+    // which cleared the OLD +30 floor of 90) must no longer be suggested; a real workout (resting+55)
+    // must still clear the raised floor of 110. This regression test FAILS if elevatedMarginBPM regresses
+    // to 30 (a resting+40 walk would then be elevated and produce a candidate).
+    func testLightWalkNotSuggestedUnderRaisedGate() {
+        let start = 10_000_000
+        // resting 60 + 40 = 100 bpm, sustained 20 min: below the raised +50 floor (110) → nothing.
+        let hr = block(start - 300, 300, 65) + block(start, 20 * 60, 100) + block(start + 1200, 300, 65)
+        XCTAssertTrue(AutoWorkoutDetector.detect(hr: hr, restingBpm: 60).isEmpty,
+                      "resting+40 bpm must NOT clear the raised +50 gate")
+    }
+
+    func testRealWorkoutStillSuggestedUnderRaisedGate() {
+        let start = 11_000_000
+        // resting 60 + 55 = 115 bpm, sustained 20 min: clears the raised +50 floor (110) → one workout.
+        let hr = block(start - 300, 300, 65) + block(start, 20 * 60, 115) + block(start + 1200, 300, 65)
+        let out = AutoWorkoutDetector.detect(hr: hr, restingBpm: 60)
+        XCTAssertEqual(out.count, 1, "resting+55 bpm must still clear the raised +50 gate")
     }
 }

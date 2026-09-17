@@ -31,7 +31,7 @@ class AutoWorkoutDetectorTraceTest {
         assertEquals(plain, traced)
         assertEquals(1, traced.size)
         assertTrue(lines.any { it.startsWith("autoDetect path=autoDetect hrSamples=") })
-        assertTrue(lines.any { it.contains("autoDetect thresholds elevatedMargin=30bpm") })
+        assertTrue(lines.any { it.contains("autoDetect thresholds elevatedMargin=50bpm") })
         assertTrue(lines.any { it.contains("verdict=offered") })
         assertTrue(lines.any { it.contains("autoDetect result windows=1") })
         assertFalse(lines.any { it.contains("\u2014") })
