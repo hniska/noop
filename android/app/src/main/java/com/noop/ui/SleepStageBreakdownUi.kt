@@ -584,7 +584,15 @@ internal object BrandSleepRamp {
     const val OURA_LIGHT_DARK = 0xFF40B0E0
     const val OURA_DEEP_DARK = 0xFF206080
     const val GARMIN_AWAKE_DARK = 0xFFF26FE8
-    const val GARMIN_REM_DARK = 0xFFE22DD0
+
+    // GARMIN_REM shipped at hue ~305deg (magenta), the same family as GARMIN_AWAKE, separated only by
+    // lightness -- WCAG-legal against the card but the same colour to the eye (reported: Awake and REM
+    // hard to tell apart in "Garmin Fill"). Retuned to violet (~278deg, the hue family Garmin Connect
+    // itself uses for REM); AWAKE/LIGHT/DEEP are unchanged. GARMIN_REM_LIGHT is derived from
+    // GARMIN_REM_DARK the same documented way as every other band -- the x0.912 scale above is unchanged.
+    // Pinned in [BrandSleepRampTest.everyStagePairIsClearlyDistinguishable], twin `BrandSleepRampTests`
+    // (Swift).
+    const val GARMIN_REM_DARK = 0xFFB351EC
     const val GARMIN_LIGHT_DARK = 0xFF4AA6F2
     const val GARMIN_DEEP_DARK = 0xFF2472D8
     const val OURA_AWAKE_LIGHT = 0xFFAD9153
@@ -592,7 +600,7 @@ internal object BrandSleepRamp {
     const val OURA_LIGHT_LIGHT = 0xFF176B8E
     const val OURA_DEEP_LIGHT = 0xFF12374A
     const val GARMIN_AWAKE_LIGHT = 0xFFEF52E3
-    const val GARMIN_REM_LIGHT = 0xFFD91EC7
+    const val GARMIN_REM_LIGHT = 0xFFA838E9
     const val GARMIN_LIGHT_LIGHT = 0xFF3099F0
     const val GARMIN_DEEP_LIGHT = 0xFF2168C5
 

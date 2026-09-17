@@ -424,8 +424,15 @@ public enum StrandPalette {
         static let ouraREM     = (light: "#1A8AC2", dark: "#90D0F0")
         static let ouraLight   = (light: "#176B8E", dark: "#40B0E0")
         static let ouraDeep    = (light: "#12374A", dark: "#206080")
+        // `garminAwake` and `garminREM` shipped both around hue ~305° (magenta), separated only by
+        // lightness — WCAG-legal against the card but the same colour to the eye (reported: Awake and REM
+        // hard to tell apart in the "Garmin Fill" chart). `garminREM` is retuned to violet (~278°, hue
+        // family Garmin Connect itself uses for REM); `garminAwake`/`garminLight`/`garminDeep` are
+        // unchanged. The light `garminREM` is derived from the dark value the same documented way as
+        // every other band — the ×0.912 scale below is unchanged. Pinned in `BrandSleepRampTests`
+        // (`testEveryStagePairIsClearlyDistinguishable`), twin `BrandSleepRampTest` on Android.
         static let garminAwake = (light: "#EF52E3", dark: "#F26FE8")
-        static let garminREM   = (light: "#D91EC7", dark: "#E22DD0")
+        static let garminREM   = (light: "#A838E9", dark: "#B351EC")
         static let garminLight = (light: "#3099F0", dark: "#4AA6F2")
         static let garminDeep  = (light: "#2168C5", dark: "#2472D8")
 

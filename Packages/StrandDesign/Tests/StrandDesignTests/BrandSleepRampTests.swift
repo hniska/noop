@@ -136,6 +136,78 @@ final class BrandSleepRampTests: XCTestCase {
         XCTAssertEqual(StrandPalette.BrandSleepRamp.oura.map(\.light),
                        ["#AD9153", "#1A8AC2", "#176B8E", "#12374A"])
         XCTAssertEqual(StrandPalette.BrandSleepRamp.garmin.map(\.light),
-                       ["#EF52E3", "#D91EC7", "#3099F0", "#2168C5"])
+                       ["#EF52E3", "#A838E9", "#3099F0", "#2168C5"])
+    }
+
+    // MARK: Perceptual separation (CIE76 ΔE in CIELAB, sRGB D65) — every stage pair must read as different
+
+    /// CIE76 ΔE: Euclidean distance between two colours in CIELAB, the metric WCAG contrast (luminance-only)
+    /// cannot substitute for — two hues at the same lightness (Garmin's original `awake`/`rem`, both ~305°
+    /// magenta) can pass a contrast-ratio bar while looking like the same colour, which is exactly the bug
+    /// this pins against. D65 white point, matching sRGB. Twin: `BrandSleepRampTest.deltaE` (Android) —
+    /// values must match to pin identical fix hexes cross-platform.
+    private func labF(_ t: Double) -> Double {
+        let d = 6.0 / 29.0
+        return t > d * d * d ? pow(t, 1.0 / 3.0) : t / (3 * d * d) + 4.0 / 29.0
+    }
+
+    private func lab(_ hex: String) -> (L: Double, a: Double, b: Double) {
+        let c = Color.sRGBComponents(hex: hex)
+        func lin(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let (r, g, b) = (lin(c.r), lin(c.g), lin(c.b))
+        let x = r * 0.4124564 + g * 0.3575761 + b * 0.1804375
+        let y = r * 0.2126729 + g * 0.7151522 + b * 0.0721750
+        let z = r * 0.0193339 + g * 0.1191920 + b * 0.9503041
+        let (xn, yn, zn) = (0.95047, 1.0, 1.08883)
+        let (fx, fy, fz) = (labF(x / xn), labF(y / yn), labF(z / zn))
+        return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
+    }
+
+    private func deltaE(_ a: String, _ b: String) -> Double {
+        let la = lab(a), lb = lab(b)
+        return ((la.L - lb.L) * (la.L - lb.L) + (la.a - lb.a) * (la.a - lb.a) + (la.b - lb.b) * (la.b - lb.b))
+            .squareRoot()
+    }
+
+    /// Sanity-check the metric before trusting it. CIE76 ΔE 2.3 is the traditionally cited "just noticeable
+    /// difference"; 100 is the black/white span.
+    func testDeltaEMetricMatchesKnownValues() {
+        XCTAssertEqual(deltaE("#FFFFFF", "#FFFFFF"), 0.0, accuracy: 0.01)
+        XCTAssertEqual(deltaE("#FFFFFF", "#000000"), 100.0, accuracy: 0.5)
+    }
+
+    /// Known PRE-EXISTING gap, not introduced or fixed by this change: Oura's `rem`/`light` are both blues
+    /// (hue ~198–200°, separated mainly by lightness) — ΔE ~17, under the 20 bar below. That mirrors the
+    /// file-header comment that the Oura ramp is "sampled from the ring's app" (Oura's own chart draws REM
+    /// and Light as close shades of blue) and is not the reported bug, which is Garmin's `awake`/`rem`
+    /// (both magenta, ΔE as low as 11.4). Left untouched here; pinned at a floor of 15 so a further
+    /// regression is still caught without blocking this fix on an unrelated Oura retune.
+    private var knownGaps: [(ramp: String, i: Int, j: Int, floor: Double)] {
+        [("Oura/Ribbon", 1, 2, 15.0)] // rem vs light
+    }
+
+    /// THE PROPERTY: every pair of stages within a ramp must be clearly distinguishable, not merely
+    /// contrast-legal — ΔE ≥ 20 (a threshold well above the ~10 "clearly perceptible" mark, so two bands
+    /// that are merely different shades of the same colour still fail). This is what the WCAG contrast
+    /// tests above cannot catch: Garmin's shipped `awake` (#EF52E3/#F26FE8) and `rem` (#D91EC7/#E22DD0)
+    /// both sit around hue 305° and only differ in lightness — good contrast against the card, indistinct
+    /// from each other. See `knownGaps` for the one documented, pre-existing exception.
+    func testEveryStagePairIsClearlyDistinguishable() {
+        let minDeltaE = 20.0
+        let stageNames = ["awake", "rem", "light", "deep"]
+        for (name, ramp) in ramps {
+            for scheme in ["light", "dark"] as [String] {
+                let hexes = scheme == "light" ? ramp.map(\.light) : ramp.map(\.dark)
+                for i in hexes.indices {
+                    for j in hexes.indices where j > i {
+                        let de = deltaE(hexes[i], hexes[j])
+                        let floor = knownGaps.first { $0.ramp == name && $0.i == i && $0.j == j }?.floor ?? minDeltaE
+                        XCTAssertGreaterThanOrEqual(
+                            de, floor,
+                            "\(name) \(scheme): \(stageNames[i]) \(hexes[i]) vs \(stageNames[j]) \(hexes[j]) is ΔE \(String(format: "%.2f", de)) — under \(floor)")
+                    }
+                }
+            }
+        }
     }
 }
